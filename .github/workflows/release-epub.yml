@@ -1,6 +1,7 @@
 # Builds wolfhound-labs.epub and publishes it as a GitHub release.
 #
-# Runs when a push to main changes a lab, a reference doc or the build
+# Runs when a push to main changes a lab, a reference doc, the README (the
+# book opens with it) or the build
 # script. Put "[no release]" in the commit message to push without one
 # (typo fixes, say). "Run workflow" on the Actions tab releases by hand.
 #
@@ -17,6 +18,7 @@ on:
       - "loader/**"
       - "dstorage/**"
       - "reference/**"
+      - "README.md"
       - "tools/build_epub.py"
   workflow_dispatch:
 

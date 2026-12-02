@@ -26,8 +26,10 @@ from mdit_py_plugins.anchors import anchors_plugin
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The book's order: (part title, [files]).
+# The book's order: (part title, [files]). A part titled None has no title
+# page: the README, which opens the book before its table of contents.
 PARTS = [
+    (None, [ROOT / "README.md"]),
     ("Loader", [ROOT / "loader" / n for n in (
         "LAB_C2_TLS.md", "LAB_C2_PARTS_3_4.md", "LAB_PROTECT.md",
         "LAB_CRASH_START.md", "LAB_STEP2_HLE.md")]),
@@ -102,6 +104,8 @@ def main() -> int:
     files, toc, problems = {}, [], 0
     part_pages = {}
     for i, (part, _) in enumerate(PARTS, 1):
+        if part is None:
+            continue
         part_pages[part] = f"part{i}.xhtml"
         files[f"part{i}.xhtml"] = xhtml(part, f'<h1 class="part">{html.escape(part)}</h1>')
 
@@ -124,10 +128,11 @@ def main() -> int:
     # Navigation: EPUB 3 nav, plus an NCX for older readers.
     nav, ncx, play = ["<nav epub:type=\"toc\" id=\"toc\"><h1>Contents</h1><ol>"], [], 0
     for part, _ in PARTS:
-        nav.append(f'<li><a href="{part_pages[part]}">{html.escape(part)}</a><ol>')
-        play += 1
-        ncx.append(f'<navPoint id="p{play}" playOrder="{play}"><navLabel><text>{html.escape(part)}</text>'
-                   f'</navLabel><content src="{part_pages[part]}"/>')
+        if part is not None:
+            nav.append(f'<li><a href="{part_pages[part]}">{html.escape(part)}</a><ol>')
+            play += 1
+            ncx.append(f'<navPoint id="p{play}" playOrder="{play}"><navLabel><text>{html.escape(part)}</text>'
+                       f'</navLabel><content src="{part_pages[part]}"/>')
         for p, name, title, subs in toc:
             if p != part:
                 continue
@@ -143,8 +148,9 @@ def main() -> int:
                                f'</navLabel><content src="{name}#{i}"/></navPoint>')
             nav.append("</li>")
             ncx.append("</navPoint>")
-        nav.append("</ol></li>")
-        ncx.append("</navPoint>")
+        if part is not None:
+            nav.append("</ol></li>")
+            ncx.append("</navPoint>")
     nav.append("</ol></nav>")
     files["nav.xhtml"] = xhtml("Contents", "".join(nav))
 
@@ -155,12 +161,17 @@ def main() -> int:
                         '<docTitle><text>Wolfhound labs</text></docTitle>'
                         f'<navMap>{"".join(ncx)}</navMap></ncx>')
 
-    order = []
+    # The README first, then the table of contents, then the parts.
+    order, opening = [], [c[0] for c in chapters if c[3] is None]
     for part, _ in PARTS:
+        if part is None:
+            continue
         order.append(part_pages[part])
         order += [c[0] for c in chapters if c[3] == part]
+    order = opening + order
     manifest = "".join(f'<item id="{Path(f).stem}" href="{f}" media-type="application/xhtml+xml"/>' for f in order)
-    spine = "".join(f'<itemref idref="{Path(f).stem}"/>' for f in order)
+    spine = "".join(f'<itemref idref="{Path(f).stem}"/>' for f in opening) + '<itemref idref="nav"/>' + \
+        "".join(f'<itemref idref="{Path(f).stem}"/>' for f in order[len(opening):])
     modified = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
            '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
@@ -171,7 +182,7 @@ def main() -> int:
            '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
            '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
            '<item id="css" href="style.css" media-type="text/css"/>'
-           f'{manifest}</manifest><spine toc="ncx"><itemref idref="nav"/>{spine}</spine></package>')
+           f'{manifest}</manifest><spine toc="ncx">{spine}</spine></package>')
 
     out = ROOT / "wolfhound-labs.epub"
     with zipfile.ZipFile(out, "w") as z:
@@ -186,7 +197,7 @@ def main() -> int:
         z.writestr("OEBPS/style.css", CSS, compress_type=zipfile.ZIP_DEFLATED)
         for name, text in files.items():
             z.writestr(f"OEBPS/{name}", text, compress_type=zipfile.ZIP_DEFLATED)
-    print(f"{out.name}: {len(chapters)} chapters, {out.stat().st_size // 1024} KiB")
+    print(f"{out.name}: {len(chapters)} chapters (the README first), {out.stat().st_size // 1024} KiB")
     return 0
 
 
