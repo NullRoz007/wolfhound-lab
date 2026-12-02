@@ -45,5 +45,7 @@ The earlier labs, which got the title mapped, bound and started.
 
 ## E-book
 
-All of the above as one e-book: [wolfhound-labs.epub](wolfhound-labs.epub). Rebuild it after changing a lab with `python tools/build_epub.py` (needs `pip install markdown-it-py mdit-py-plugins`).
+All of the above as one e-book for phone readers: **[download the latest wolfhound-labs.epub](https://github.com/NullRoz007/wolfhound-lab/releases/latest/download/wolfhound-labs.epub)**. Older versions are under [Releases](https://github.com/NullRoz007/wolfhound-lab/releases).
+
+A GitHub Action builds a new release whenever a push to `main` changes a lab. Add `[no release]` to the commit message to skip one. To build it yourself: `pip install markdown-it-py mdit-py-plugins`, then `python tools/build_epub.py`.
 

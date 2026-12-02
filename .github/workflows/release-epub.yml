@@ -1,0 +1,57 @@
+# Builds wolfhound-labs.epub and publishes it as a GitHub release.
+#
+# Runs when a push to main changes a lab, a reference doc or the build
+# script. Put "[no release]" in the commit message to push without one
+# (typo fixes, say). "Run workflow" on the Actions tab releases by hand.
+#
+# The newest book is always at:
+#   https://github.com/NullRoz007/wolfhound-lab/releases/latest/download/wolfhound-labs.epub
+
+name: Release EPUB
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "memory/**"
+      - "loader/**"
+      - "reference/**"
+      - "tools/build_epub.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to create the release and its tag
+
+concurrency:
+  group: release-epub
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ !contains(github.event.head_commit.message, '[no release]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # earlier tags, for the release notes
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the EPUB
+        run: |
+          python -m pip install --quiet markdown-it-py mdit-py-plugins
+          python tools/build_epub.py
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(date -u +%Y-%m-%d)
+          tag="labs-${day}-${GITHUB_SHA::7}"
+          gh release create "$tag" wolfhound-labs.epub \
+            --target "$GITHUB_SHA" \
+            --title "Labs, ${day} (${GITHUB_SHA::7})" \
+            --generate-notes \
+            --latest
