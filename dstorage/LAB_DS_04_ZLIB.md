@@ -38,7 +38,7 @@ You could write an inflater; it's a classic exercise. But speed matters here, si
 
 ### Vendoring it
 
-"Vendoring" means copying a library's source into your project rather than installing it. The fork already did it. Copy from `Wolfhound-Mirror\third_party\libdeflate` into a new `Bloodhound\third_party\libdeflate`:
+"Vendoring" means copying a library's source into your project rather than installing it. The fork already did it. Copy from `Wolfhound-Mirror\third_party\libdeflate` into a new `third_party\libdeflate` folder at the top of your repository, next to `Wolfhound.sln`:
 - `libdeflate.h`: the public header, the only one you include;
 - `common_defs.h`: shared definitions the library's sources use;
 - `COPYING`: the licence. Keep it with the code. The MIT licence asks that its text travel with copies.

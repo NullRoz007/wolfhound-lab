@@ -1,13 +1,13 @@
 # Lab: point the title at its own thread-local storage (C2)
 
-**Goal:** when title code reads its thread-local variables, it gets the TLS block Windows made for `bloodhound_tls.dll`, not Bloodhound.exe's.
+**Goal:** when title code reads its thread-local variables, it gets the TLS block Windows made for `wolfhound_tls.dll`, not Wolfhound.exe's.
 
 **Time:** about 2–3 hours.
 
 **You'll touch:** `PEMapper.cpp` and `PEMapper.h`, plus a small self-test.
 
 **Before you start:**
-- C1 is fixed: `LoadLibraryA(bloodhound_tls.dll)` succeeds, and `PrepareTLS` reads `tlsIndex` without crashing.
+- C1 is fixed: `LoadLibraryA(wolfhound_tls.dll)` succeeds, and `PrepareTLS` reads `tlsIndex` without crashing.
 - You can open the Disassembly window in Visual Studio (Debug → Windows → Disassembly, while stopped at a breakpoint).
 
 When you're done:
@@ -26,9 +26,9 @@ Every thread has a **TEB** (Thread Environment Block). On x64 the `gs` segment r
 ```
 gs:[0x58] ──► ThreadLocalStoragePointer
               ┌──────────────┐
-   index 0 ──►│ block ptr    │──► Bloodhound.exe's thread_local variables
+   index 0 ──►│ block ptr    │──► Wolfhound.exe's thread_local variables
    index 1 ──►│ block ptr    │──► some DLL's
-   index N ──►│ block ptr    │──► bloodhound_tls.dll's  ◄── the title's data should live here
+   index N ──►│ block ptr    │──► wolfhound_tls.dll's  ◄── the title's data should live here
               └──────────────┘
 ```
 
@@ -51,16 +51,16 @@ mov   rax, qword ptr [rax]          ; slot 0, hard-coded
 mov   eax, dword ptr [rax+x_offset]
 ```
 
-The title is an exe, so its code looks like the second listing. Your current `PrepareTLS` writes `tlsIndex` into the title's `_tls_index`, but nothing in that code reads it. Every title TLS read therefore lands in **Bloodhound.exe's** block (slot 0). At best that's the wrong data; more likely it's a block far too small, so the title reads past its end and corrupts or crashes.
+The title is an exe, so its code looks like the second listing. Your current `PrepareTLS` writes `tlsIndex` into the title's `_tls_index`, but nothing in that code reads it. Every title TLS read therefore lands in **Wolfhound.exe's** block (slot 0). At best that's the wrong data; more likely it's a block far too small, so the title reads past its end and corrupts or crashes.
 
 > **Exercise 0.1:** see it yourself.
 >
-> 1. Add a `thread_local int g_probe = 42;` to `Bloodhound.cpp` and read it from `main`.
+> 1. Add a `thread_local int g_probe = 42;` to `Wolfhound.cpp` and read it from `main`.
 > 2. Put a breakpoint on the read and look at the Disassembly window. Do you see a `_tls_index` load?
 > 3. Add `/GA` (Project → Properties → C/C++ → Command Line → Additional Options), rebuild and look again.
 > 4. Write down the bytes of the `mov rax, gs:[58h]` line. Turn on "Show code bytes" in the Disassembly window's right-click menu.
 >
-> Remove the probe afterwards, because Part 6 explains why Bloodhound.exe's own TLS matters.
+> Remove the probe afterwards, because Part 6 explains why Wolfhound.exe's own TLS matters.
 
 ### The fix in one sentence
 
@@ -343,9 +343,9 @@ The three cases cover the encoding's corners: a plain register, one that needs R
 
 ## Part 7: Run it on the title
 
-1. Remove the `/GA` probe from Exercise 0.1, if you left it in. It doesn't matter for correctness, but keep Bloodhound.exe's TLS small and boring.
+1. Remove the `/GA` probe from Exercise 0.1, if you left it in. It doesn't matter for correctness, but keep Wolfhound.exe's TLS small and boring.
 2. Run. You should see `TLS: slot N, M loads patched`, where N ≠ 0 and M matches your count from Exercise 1.1.
-   - If **N is 0**, Bloodhound.exe has no static TLS of its own, so the copy got slot 0. Nothing needs patching (the `if (tlsIndex != 0)` skips it), and the title's hard-coded reads are already correct.
+   - If **N is 0**, Wolfhound.exe has no static TLS of its own, so the copy got slot 0. Nothing needs patching (the `if (tlsIndex != 0)` skips it), and the title's hard-coded reads are already correct.
 3. With `Protect()`, the crash reporter and `Start()` in place (see `REVIEW.md`):
    - **Before this lab:** faults at an address right after a `gs:[58h]` load, or deep inside CRT startup.
    - **After it:** the title gets further, ideally to `unimplemented: …`.
@@ -361,7 +361,7 @@ The three cases cover the encoding's corners: a plain register, one that needs R
 ## Known limits (read once, then move on)
 
 - **Threads that existed before `LoadLibrary`.** Windows gives existing threads a block for a newly loaded DLL's TLS slot too (since Vista). Threads the title creates later are fine as well. Nothing to do.
-- **Pointers in the TLS template.** Windows fills each new thread's block from the **copy's** template. If the template holds an absolute pointer, Windows relocated it for the copy's base, not `mappedBase`. Rare. Suspect it if a thread-local pointer points into `bloodhound_tls.dll`.
+- **Pointers in the TLS template.** Windows fills each new thread's block from the **copy's** template. If the template holds an absolute pointer, Windows relocated it for the copy's base, not `mappedBase`. Rare. Suspect it if a thread-local pointer points into `wolfhound_tls.dll`.
 - **TLS callbacks.** The real image's callbacks still have to be run by you (`RunTlsCallbacks` in `REVIEW.md`). They're a separate job from this lab.
 - **Byte matching.** See Part 1 and Exercise 5.2. If a title ever produces a false positive, the fix is to disassemble `.text` properly (for example with Zydis) and patch only real instruction starts.
 

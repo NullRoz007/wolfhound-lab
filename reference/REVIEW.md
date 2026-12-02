@@ -1,4 +1,4 @@
-# Bloodhound review: Step 1 (the loader)
+# Wolfhound review: Step 1 (the loader)
 
 Reviewed 2026-12-01 against `RESEARCH.md` § Step 1. The code was read but not built or run.
 
@@ -174,7 +174,7 @@ The idea is sound in outline. `LoadLibrary` an exe-as-DLL copy so Windows alloca
 
 ### C1. `LoadLibrary` on the copy fails
 
-The copy keeps the title's import table. Windows' loader then fails on the same console DLLs you wrote Bloodhound to get around, `hTls` comes back null, and the next line dereferences it. Strip everything from the copy that Windows would try to process, and check the result:
+The copy keeps the title's import table. Windows' loader then fails on the same console DLLs you wrote Wolfhound to get around, `hTls` comes back null, and the next line dereferences it. Strip everything from the copy that Windows would try to process, and check the result:
 
 ```cpp
 auto &dd = ntHeaders->OptionalHeader.DataDirectory;
@@ -194,7 +194,7 @@ One thing to watch for: Windows fills the slot from the **copy's** TLS template.
 
 ### C2. Setting `_tls_index` isn't enough
 
-The title is an **exe**, and an exe's TLS index is always 0. Compiled title code therefore reaches its thread-local block with `mov r64, gs:[0x58]` followed by `mov r64, [r64]`. It reads slot 0 directly and never reads `_tls_index`. Writing the copy's index into the image changes nothing for those loads, which still read slot 0: Bloodhound.exe's own TLS block. Only CRT code reads `_tls_index` and adds it to the array pointer.
+The title is an **exe**, and an exe's TLS index is always 0. Compiled title code therefore reaches its thread-local block with `mov r64, gs:[0x58]` followed by `mov r64, [r64]`. It reads slot 0 directly and never reads `_tls_index`. Writing the copy's index into the image changes nothing for those loads, which still read slot 0: Wolfhound.exe's own TLS block. Only CRT code reads `_tls_index` and adds it to the array pointer.
 
 VIctory solves this in `victory-loader/src/tls.rs`. It rewrites every 9-byte `mov r64, gs:[0x58]` as a 5-byte `call` to a per-register thunk plus a 4-byte `nop`. The thunk returns `&array[index]` instead of `array`, so the `[r64]` that follows reads the right slot. It then sets `_tls_index` to **0**, because the thunk has already added the index, and a CRT read that adds it again would land in the wrong slot.
 
@@ -423,7 +423,7 @@ The copy in `PrepareTLS` is needed, because it edits the bytes. If it ever becom
 - `printf("%zu", image.sizeOfImage)` is given a `uint32_t`; use `%u`.
 - The message in `Allocate`, `"... 0x%llX ..."`, is passed to `runtime_error` as is, so the placeholder is never filled in.
 
-**Bloodhound's own base address.** By default Bloodhound.exe links at 0x140000000. If the title wants the same base, Bloodhound is in the way unless ASLR moved it. Keep ASLR on (`/DYNAMICBASE`, the default) or give Bloodhound a different base:
+**Wolfhound's own base address.** By default Wolfhound.exe links at 0x140000000. If the title wants the same base, Wolfhound is in the way unless ASLR moved it. Keep ASLR on (`/DYNAMICBASE`, the default) or give Wolfhound a different base:
 
 ```xml
 <!-- Collie.vcxproj, each configuration's <Link> -->
@@ -432,7 +432,7 @@ The copy in `PrepareTLS` is needed, because it edits the bytes. If it ever becom
 
 To check, print `GetModuleHandleA(nullptr)` next to `image.imageBase`. When `Allocate` falls back, the title is relocated, which works but isn't what the title expects.
 
-**`bloodhound_tls.dll` holds the game's code.** It's written to the working directory, currently next to the source. Write it to a scratch folder instead, for example `%TEMP%\bloodhound`. Keep it out of any repository you push.
+**`wolfhound_tls.dll` holds the game's code.** It's written to the working directory, currently next to the source. Write it to a scratch folder instead, for example `%TEMP%\wolfhound`. Keep it out of any repository you push.
 
 ---
 

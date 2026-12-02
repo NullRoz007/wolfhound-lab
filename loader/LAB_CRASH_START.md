@@ -96,7 +96,7 @@ static void PrintAddress(const char *prefix, DWORD64 address) {
 Notes:
 - **Why the title is checked first.** The title isn't a module Windows knows about, because you mapped it yourself, so `GetModuleHandleExA` wouldn't find it.
 - **`UNCHANGED_REFCOUNT`** means "just tell me, don't keep the module loaded". Without it, every report would leak a reference.
-- **The `bloodhound_tls.dll` copy is a real module.** An address in it prints as `bloodhound_tls.dll+0x…`. Normally nothing runs there, so if you see it, something jumped into the copy instead of the mapped image.
+- **The `wolfhound_tls.dll` copy is a real module.** An address in it prints as `wolfhound_tls.dll+0x…`. Normally nothing runs there, so if you see it, something jumped into the copy instead of the mapped image.
 
 ---
 

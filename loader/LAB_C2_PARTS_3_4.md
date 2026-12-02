@@ -2,7 +2,7 @@
 
 This goes with `LAB_C2_TLS.md`, Parts 3 and 4. Those parts give you finished code. This lab builds the same code in seven small steps. Each step runs on its own and prints something you can check, so you never have to trust code you haven't seen work.
 
-**You need:** Part 1 done (you can find the 9-byte `mov r64, gs:[58h]`), and Bloodhound building.
+**You need:** Part 1 done (you can find the 9-byte `mov r64, gs:[58h]`), and Wolfhound building.
 
 **Time:** about an hour.
 
@@ -53,7 +53,7 @@ So the work is:
 
 ## Setup
 
-Create `Bloodhound/TlsLab.cpp`, add it to the project (right-click the project → Add → Existing Item), and start with:
+Create `Wolfhound/TlsLab.cpp`, add it to the project (right-click the project → Add → Existing Item), and start with:
 
 ```cpp
 #include <Windows.h>
@@ -80,7 +80,7 @@ void TlsLab() {
 }
 ```
 
-In `Bloodhound.cpp`, declare it and call it first thing in `main`:
+In `Wolfhound.cpp`, declare it and call it first thing in `main`:
 
 ```cpp
 void TlsLab();
