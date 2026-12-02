@@ -1,0 +1,44 @@
+# Wolfhound labs
+
+Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, then the memory system that shares its memory with a PC GPU. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
+
+## Memory system
+
+Work through these in order: each one builds on the last. Start with the [roadmap](memory/LAB_MEM_00_ROADMAP.md), which explains how the pieces fit together and has a glossary.
+
+| # | Lab | Time |
+|---|---|---|
+| 00 | [Roadmap and glossary](memory/LAB_MEM_00_ROADMAP.md) | — |
+| 01 | [Virtual memory, from first principles](memory/LAB_MEM_01_VIRTUAL_MEMORY.md) | about a day |
+| 02 | [`XMemVirtualAlloc` and `XMemAlloc` for real](memory/LAB_MEM_02_XMEM.md) | about a day |
+| 03 | [Physical pages and placeholders](memory/LAB_MEM_03_PHYSICAL_PAGES.md) | 1–1½ days |
+| 04 | [The region table](memory/LAB_MEM_04_REGIONS.md) | ½–1 day |
+| 05 | [Finding CPU writes with write watch](memory/LAB_MEM_05_WRITE_WATCH.md) | ½–1 day |
+| 06 | [Exceptions, traps and block flags](memory/LAB_MEM_06_TRAPS.md) | 1½ days |
+| 07 | [D3D12 for a memory system](memory/LAB_MEM_07_D3D12.md) | 1–1½ days |
+| 08 | [The GPU mirror: reserved buffers and tiles](memory/LAB_MEM_08_MIRROR.md) | about a day |
+| 09 | [Uploads, the ring and fences](memory/LAB_MEM_09_UPLOADS.md) | about a day |
+| 10 | [GPU writes come back when the CPU looks](memory/LAB_MEM_10_GPU_WRITES.md) | 1½–2 days |
+| 11 | [Page pools and DirectStorage](memory/LAB_MEM_11_PAGE_POOLS.md) | about a day |
+| 12 | [Learned placement, UMA and counters](memory/LAB_MEM_12_PLACEMENT.md) | about a day |
+
+## Loader
+
+The earlier labs, which got the title mapped, bound and started.
+
+| Lab | Time |
+|---|---|
+| [Point the title at its own thread-local storage](loader/LAB_C2_TLS.md) | 2–3 hours |
+| [Sub-lab: thunks and patching, one step at a time](loader/LAB_C2_PARTS_3_4.md) | about an hour |
+| [Give the mapped image its real page protections](loader/LAB_PROTECT.md) | 1–1½ hours |
+| [A crash reporter, then start the title](loader/LAB_CRASH_START.md) | about 2 hours |
+| [Step 2: the HLE runtime](loader/LAB_STEP2_HLE.md) | 2–3 hours |
+
+## Reference
+
+| Document | What it is |
+|---|---|
+| [Building a console compatibility layer from scratch](reference/RESEARCH.md) | The overall plan, step by step |
+| [Designing the memory system](reference/MEMORY_ARCHITECTURE.md) | The design the memory labs implement, with measurements; the labs cite its sections (§) |
+| [Review: step 1, the loader](reference/REVIEW.md) | A review of the loader |
+| [How AnyPS5 handles CPU/GPU shared memory](reference/ANYPS5_SHARED_MEMORY.md) | Background reading on another project's approach |
