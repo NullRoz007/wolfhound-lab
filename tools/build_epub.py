@@ -28,10 +28,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The book's order: (part title, [files]).
 PARTS = [
-    ("Memory system", sorted((ROOT / "memory").glob("LAB_MEM_*.md"))),
     ("Loader", [ROOT / "loader" / n for n in (
         "LAB_C2_TLS.md", "LAB_C2_PARTS_3_4.md", "LAB_PROTECT.md",
         "LAB_CRASH_START.md", "LAB_STEP2_HLE.md")]),
+    ("Memory system", sorted((ROOT / "memory").glob("LAB_MEM_*.md"))),
+    ("DirectStorage", sorted((ROOT / "dstorage").glob("LAB_DS_*.md"))),
     ("Reference", [ROOT / "reference" / n for n in (
         "RESEARCH.md", "MEMORY_ARCHITECTURE.md", "REVIEW.md", "ANYPS5_SHARED_MEMORY.md")]),
 ]

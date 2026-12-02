@@ -15,6 +15,7 @@ on:
     paths:
       - "memory/**"
       - "loader/**"
+      - "dstorage/**"
       - "reference/**"
       - "tools/build_epub.py"
   workflow_dispatch:

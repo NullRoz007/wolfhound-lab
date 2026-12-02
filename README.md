@@ -1,10 +1,24 @@
 # Wolfhound labs
 
-Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, then the memory system that shares its memory with a PC GPU. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
+Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, and the console's DirectStorage, which the title loads its data through. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
 
-## Memory system
+Work through the sections in order: loader, then memory, then DirectStorage.
 
-Work through these in order: each one builds on the last. Start with the [roadmap](memory/LAB_MEM_00_ROADMAP.md), which explains how the pieces fit together and has a glossary.
+## 1. Loader
+
+Start here: these labs get the title mapped, bound and running.
+
+| Lab | Time |
+|---|---|
+| [Point the title at its own thread-local storage](loader/LAB_C2_TLS.md) | 2–3 hours |
+| [Sub-lab: thunks and patching, one step at a time](loader/LAB_C2_PARTS_3_4.md) | about an hour |
+| [Give the mapped image its real page protections](loader/LAB_PROTECT.md) | 1–1½ hours |
+| [A crash reporter, then start the title](loader/LAB_CRASH_START.md) | about 2 hours |
+| [Step 2: the HLE runtime](loader/LAB_STEP2_HLE.md) | 2–3 hours |
+
+## 2. Memory system
+
+Each lab builds on the last. Start with the [roadmap](memory/LAB_MEM_00_ROADMAP.md), which explains how the pieces fit together and has a glossary.
 
 | # | Lab | Time |
 |---|---|---|
@@ -22,17 +36,20 @@ Work through these in order: each one builds on the last. Start with the [roadma
 | 11 | [Page pools and DirectStorage](memory/LAB_MEM_11_PAGE_POOLS.md) | about a day |
 | 12 | [Learned placement, UMA and counters](memory/LAB_MEM_12_PLACEMENT.md) | about a day |
 
-## Loader
+## 3. DirectStorage
 
-The earlier labs, which got the title mapped, bound and started.
+The title's next blocker once memory labs 01–06 are done. Start with the [roadmap](dstorage/LAB_DS_00_ROADMAP.md).
 
-| Lab | Time |
-|---|---|
-| [Point the title at its own thread-local storage](loader/LAB_C2_TLS.md) | 2–3 hours |
-| [Sub-lab: thunks and patching, one step at a time](loader/LAB_C2_PARTS_3_4.md) | about an hour |
-| [Give the mapped image its real page protections](loader/LAB_PROTECT.md) | 1–1½ hours |
-| [A crash reporter, then start the title](loader/LAB_CRASH_START.md) | about 2 hours |
-| [Step 2: the HLE runtime](loader/LAB_STEP2_HLE.md) | 2–3 hours |
+| # | Lab | Time |
+|---|---|---|
+| 00 | [Roadmap and glossary](dstorage/LAB_DS_00_ROADMAP.md) | — |
+| 01 | [COM objects from first principles](dstorage/LAB_DS_01_OBJECTS.md) | ½–1 day |
+| 02 | [The factory, files and title paths](dstorage/LAB_DS_02_FACTORY.md) | about a day |
+| 03 | [Requests and statuses](dstorage/LAB_DS_03_REQUESTS.md) | about a day |
+| 04 | [zlib with libdeflate](dstorage/LAB_DS_04_ZLIB.md) | ½–1 day |
+| 05 | [Physical page destinations](dstorage/LAB_DS_05_PAGES.md) | about a day |
+| 06 | [Workers and completion order](dstorage/LAB_DS_06_WORKERS.md) | 1–1½ days |
+| 07 | [The hot cache](dstorage/LAB_DS_07_HOT_CACHE.md) | 1–1½ days |
 
 ## Reference
 
@@ -48,4 +65,3 @@ The earlier labs, which got the title mapped, bound and started.
 All of the above as one e-book for phone readers: **[download the latest wolfhound-labs.epub](https://github.com/NullRoz007/wolfhound-lab/releases/latest/download/wolfhound-labs.epub)**. Older versions are under [Releases](https://github.com/NullRoz007/wolfhound-lab/releases).
 
 A GitHub Action builds a new release whenever a push to `main` changes a lab. Add `[no release]` to the commit message to skip one. To build it yourself: `pip install markdown-it-py mdit-py-plugins`, then `python tools/build_epub.py`.
-
