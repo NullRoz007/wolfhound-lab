@@ -42,3 +42,8 @@ The earlier labs, which got the title mapped, bound and started.
 | [Designing the memory system](reference/MEMORY_ARCHITECTURE.md) | The design the memory labs implement, with measurements; the labs cite its sections (§) |
 | [Review: step 1, the loader](reference/REVIEW.md) | A review of the loader |
 | [How AnyPS5 handles CPU/GPU shared memory](reference/ANYPS5_SHARED_MEMORY.md) | Background reading on another project's approach |
+
+## E-book
+
+All of the above as one e-book: [wolfhound-labs.epub](wolfhound-labs.epub). Rebuild it after changing a lab with `python tools/build_epub.py` (needs `pip install markdown-it-py mdit-py-plugins`).
+
