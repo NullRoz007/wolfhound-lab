@@ -323,6 +323,8 @@ static std::vector<Memory::Region *> g_mirrored;
     Assert::AreNotEqual(0ull, a);
     Assert::AreEqual(a + 123456, b, L"same layout as the region");
     Assert::AreEqual(0ull, Gpu::Translate((void *)0x1000, 1), L"not ours");
+    Memory::Remove(r->base);   // freed, or lab 09's Execute refreshes it in every later test
+    VirtualFree(r->base, 0, MEM_RELEASE);
   }
 
   TEST_METHOD(TilesAreMappedOnceAndMarked) {
@@ -338,6 +340,8 @@ static std::vector<Memory::Region *> g_mirrored;
     Memory::DirtyBlocks(*r, blocks);
     ReleaseSRWLockExclusive(&r->lock);
     Assert::AreEqual(size_t(3), blocks.size(), L"fresh tiles are filled even though nothing was written");
+    Memory::Remove(r->base);
+    VirtualFree(r->base, 0, MEM_RELEASE);
   }
 ```
 

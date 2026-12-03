@@ -273,6 +273,7 @@ static std::vector<uint8_t> ReadMirror(const void *a, size_t n) {
     Gpu::Translate(r->base, 1 << 20);
     Gpu::Execute(nullptr, 0);
     Assert::AreEqual(0x5A, int(ReadMirror(r->base + 199999, 1)[0]), L"fresh tiles were filled");
+    Gpu::Execute(nullptr, 0);        // settle: other tests' regions may still have uploads due (below)
     r->base[70000] = 0x11;           // a later write
     Gpu::Translate(r->base, 1 << 20);
     uint64_t up = Memory::stats.uploadBlocks;
@@ -311,6 +312,8 @@ static std::vector<uint8_t> ReadMirror(const void *a, size_t n) {
 ```
 
 **Why the first `memset` of the whole region?** A committed page nobody has touched has no memory yet. Its first access, *even a read*, makes the kernel give it a zero-filled page, and write watch reports that page as written. Without the `memset`, the first `Execute`'s `memcpy` is the first read of blocks 3–15: write watch records them, and the second `Execute` uploads 14 blocks instead of 1. That's harmless in Wolfhound (each untouched block is uploaded one extra time, as zeros), but it breaks the test's "just the one block".
+
+**Why the extra `Execute` before the write?** `uploadBlocks` counts every region's uploads, and `Execute` refreshes *every* mirrored region, including those of tests that ran before this one. A region with tiles mapped but never written (lab 08's tests, if they don't free theirs) has the same first-read effect: its blocks are uploaded by the first `Execute` and again by the second. One `Execute` with nothing written settles them, so the counted one sees only this test's write. Tests that leave regions mirrored should free them (`Memory::Remove`, then `VirtualFree`); `Execute` then skips and drops them.
 
 `MoreThanTheRingInOneSubmission` is the one that proves Part 1. It uploads 320 MiB in one submission, so it also fills the ring exactly, which is step 4's case: without step 4 it hangs. Comment out step 2 of `RingAlloc` and run it: with luck it fails with wrong bytes, without luck it passes anyway. That's exactly why the step can't be left to luck.
 
