@@ -17,6 +17,7 @@ on:
       - "memory/**"
       - "loader/**"
       - "dstorage/**"
+      - "gpu/**"
       - "reference/**"
       - "README.md"
       - "tools/build_epub.py"
