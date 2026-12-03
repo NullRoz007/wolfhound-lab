@@ -15,7 +15,7 @@
 The title builds each request as a 0x48-byte structure and passes its address to `EnqueueRequest`. Add it to `DStorage.h`, with the option bits and the two results only DirectStorage produces:
 
 ```cpp
-// include/DStorage.h, inside namespace DStorage
+// include/DStorage.h, inside namespace HLE::DStorage
 
 // Request options.
 constexpr uint64_t ZLIB = 1;                     // inflate zlib data

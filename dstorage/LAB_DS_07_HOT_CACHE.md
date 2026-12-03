@@ -97,6 +97,7 @@ Three changes from the fork, all for testing:
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
 #include <deque>
 #include <mutex>
 #include <shared_mutex>
@@ -566,7 +567,7 @@ Open the cache in `main`, before the title starts:
 // src/Wolfhound.cpp
 #include "HotCache.h"
 ...
-  CrashReporter::InstallCrashReporter(peMapper.mappedBase, peMapper.mappedSize);
+  ExceptionHandler::CrashReporter::InstallCrashReporter(peMapper.mappedBase, peMapper.mappedSize);
   Memory::InstallTraps();
   HotCache::Open(HotCache::DefaultDir());
 ```
@@ -682,8 +683,7 @@ Each of these is a self-contained piece of work, for when the title's log asks f
 | **A staging limit**: at most 32 MiB of compressed data in flight | memory use spikes during loads | NVictory `staging_bytes` |
 | **Inflating in place** for address destinations, saving a copy | profiling says copies matter | lab 04, Part 3 |
 | **A handle per worker**: Windows serialises reads on one synchronous handle | a cold cache loads slowly with idle workers | NVictory's `Io::Handles` |
-| **`Memory::PageWritten`** body | the GPU mirror (memory labs 08–11) | memory lab 11, Part 4 |
-| **The title's own file calls** (`CreateFileW` and friends) through `HleHostPath` | `[missing]`/failed opens of `G:\` paths outside DirectStorage | the fork's `src/HLE/Files.cpp` |
+| **The title's own file calls** (`CreateFileW` and friends) through `HleHostPath` | `[missing]`/failed opens of `G:\` paths outside DirectStorage | your `src/HLE/Files.cpp` (memory lab 10 wraps `ReadFile`/`WriteFile`); the fork's has more |
 
 ---
 

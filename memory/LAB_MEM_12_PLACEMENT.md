@@ -66,7 +66,24 @@ void StartProbation(Region &r) {   // region locked
   if (r.probing && r.passes >= kProbation) EndProbation(r);
 ```
 
-Add `bool probing = false, probeRead = false; uint64_t signature = 0;` to `Region`.
+Add to `Region` everything this lab uses (Part 3 uses the last two):
+
+```cpp
+  bool probing = false, probeRead = false;   // on probation; a probe fault was a read
+  uint64_t signature = 0;                     // the allocation request's fingerprint (Part 2)
+  void *resource = nullptr;                   // GPU-heap memory: its ID3D12Resource (Part 3), else null
+  uint64_t gpu = 0;                           // and its GPU address
+```
+
+And to `Stats`, as you meet them: `probeFaults` here, `direct` in Part 3, `waitMicros` in Part 5.
+
+### Probation reaches back into earlier labs' tests
+
+From Part 3 on, **every** new committed GPU-visible allocation through `XMemVirtualAlloc` starts with its blocks no-access. Wolfhound's `main` installs the trap handler before the title runs, so the title is fine. The test DLL is different: lab 02's `VirtualAllocHonoursTheAddressRules` writes to such an allocation, and if no test class has installed the handler yet, it dies with an access violation (`C0000005`). Install the handler once for the whole test DLL, before any class runs, next to lab 06's `InstallOnce`:
+
+```cpp
+TEST_MODULE_INITIALIZE(InstallTrapsForEveryTest) { InstallOnce(); }
+```
 
 ### A subtlety: `Refresh` must not read probe blocks
 
@@ -168,7 +185,18 @@ In `XMemVirtualAlloc`, for a fresh, committed, GPU-visible, non-placeholder allo
       if (p) Gpu::FreeDirect(resource);   // landed above the title's limit: back to RAM
     }
   }
-  // ... the ordinary path; after Memory::Add, if (probe) StartProbation under the region's lock
+  // ... the ordinary path; after Memory::Add, set r->signature, and
+  // if (probe) StartProbation under the region's lock
+```
+
+`XMemVirtualAlloc` now calls into `Gpu`, so `Xmem.cpp` includes `Gpu.h`. Declare the two new functions there:
+
+```cpp
+// Gpu.h
+// Title memory that is a GPU heap (GPU_UPLOAD, or CUSTOM write-back on
+// coherent UMA). Returns the CPU pointer; *resource is the ID3D12Resource.
+void *AllocDirect(size_t size, bool coherent, void **resource, uint64_t *gpu);
+void FreeDirect(void *resource);
 ```
 
 ```cpp
@@ -190,13 +218,24 @@ void *AllocDirect(size_t size, bool coherent, void **resource, uint64_t *gpu) {
                                              IID_PPV_ARGS(&r))))
     return nullptr;
   void *p = nullptr;
-  r->Map(0, nullptr, &p);   // this pointer IS the title's memory
+  if (FAILED(r->Map(0, nullptr, &p))) {   // this pointer IS the title's memory
+    r->Release();
+    return nullptr;
+  }
   *resource = r;
   *gpu = r->GetGPUVirtualAddress();
-  stats.direct += d.Width;
+  Memory::stats.direct += d.Width;
   return p;
 }
+
+void FreeDirect(void *resource) {
+  auto *r = (ID3D12Resource *)resource;
+  r->Unmap(0, nullptr);
+  r->Release();   // `direct` counts bytes placed, not bytes live: Report shows its increase
+}
 ```
+
+Don't subtract from `direct` in `FreeDirect`. `Report` prints the *change* in each counter since the last line, as an unsigned number, and a counter that goes down would print as about 18 quintillion.
 
 ### What changes for such a region
 
@@ -233,6 +272,18 @@ static BOOL WINAPI TitleVirtualFree(void *address, SIZE_T size, DWORD type) {
 
 `Map` chooses the address; we can't pass address requirements. If the driver puts it above the title's limit (lab 02), the title may corrupt pointers to it. So: if it doesn't fit, release it and take the ordinary path. Correct, just not faster.
 
+**On the reference PC (RTX 3060) this is the usual case, not the rare one.** The driver maps `GPU_UPLOAD` resources at addresses like `0x196'7AC5'0000`, about 1.6 TiB. An allocation with attributes 0 has the limit 2^40 (1 TiB), so it's always refused and goes to RAM. Only allocations whose attributes allow addresses up to 64 TiB (the field at bit 12, lab 02) can be placed. Log the refusal, so you can see how often it happens on a title run:
+
+```cpp
+      if (p) {
+        fprintf(stderr, "[fail] XMemVirtualAlloc: GPU heap at %p is above the limit 0x%llx, using RAM\n", p,
+                (unsigned long long)AddressLimit(attributes));
+        Gpu::FreeDirect(resource);
+      }
+```
+
+If the title's write-only kinds turn out to use the 1 TiB limit, placement buys nothing on this PC until the mapping can be put lower. That would need reserving low address space and asking the driver to map there, which D3D12 doesn't offer for committed resources.
+
 ---
 
 ## Part 4: The unified-memory path
@@ -265,6 +316,32 @@ void Report();   // one line to stderr: the change since the last report
 ```
 
 `Report` prints **differences** from the previous report, keeping the last values in a small static table. Don't zero the counters: tests read them, and a report zeroing them mid-test makes tests fail at random.
+
+```cpp
+void Report() {
+  static const char *names[] = {"watch calls", "watch MB", "trap+", "trap-", "up MB", "gpu wrote MB", "down MB",
+                                "traps gpu", "pool", "aliases", "probe", "tiles", "ring stalls", "wait ms", "direct MB"};
+  std::atomic<uint64_t> *values[] = {&stats.watchCalls, &stats.watchBytes, &stats.trapped, &stats.untrapped,
+                                     &stats.uploadBytes, &stats.gpuWrittenBytes, &stats.downBytes, &stats.gpuTraps,
+                                     &stats.poolTraps, &stats.aliases, &stats.probeFaults, &stats.tilesMapped,
+                                     &stats.ringStalls, &stats.waitMicros, &stats.direct};
+  constexpr size_t n = sizeof(values) / sizeof(values[0]);
+  static uint64_t last[n];
+  char line[1024];
+  int at = snprintf(line, sizeof(line), "[mem]");
+  for (size_t i = 0; i < n; i++) {
+    uint64_t now = values[i]->load(), d = now - last[i];
+    last[i] = now;
+    if (strstr(names[i], " MB")) d >>= 20;              // bytes -> MiB
+    else if (!strcmp(names[i], "wait ms")) d /= 1000;   // microseconds -> ms
+    at += snprintf(line + at, sizeof(line) - at, " %s %llu,", names[i], (unsigned long long)d);
+  }
+  line[at - 1] = 0;   // the last comma
+  fprintf(stderr, "%s\n", line);
+}
+```
+
+Nothing calls `Execute` until the D3D12.X layer exists (Part 7), so a title run shows no `[mem]` lines yet. The tests call `Execute` many times a second, so you'll see the line in their output.
 
 Add `waitMicros` in `WaitFence`, timing the blocking part with `std::chrono::steady_clock`.
 
@@ -328,14 +405,62 @@ Add `waitMicros` in `WaitFence`, timing the blocking part with `std::chrono::ste
     if (!Gpu::uploadHeaps) return;   // nothing to test without resizable BAR
     // Teach a signature, then allocate through XMemVirtualAlloc with it.
     // ... two clean probations as above, with the signature of
-    //     XMemVirtualAlloc(nullptr, 1 MiB, MEM_RESERVE | MEM_COMMIT, 0, 0x804) ...
+    //     XMemVirtualAlloc(nullptr, 1 MiB, MEM_RESERVE | MEM_COMMIT, 0x1000, 0x804) ...
     // Then: the third allocation's region has kind CpuWriteGpuRead and r->gpu set,
     // Translate returns r->gpu + offset, and a write through the pointer is
     // visible on the GPU with no Execute in between (copy it with the GPU and read back).
   }
 ```
 
-Finishing `WriteOnlyKindsGoToVram` is the last exercise of the series. It uses something from almost every lab.
+Finishing `WriteOnlyKindsGoToVram` is the last exercise of the series. It uses something from almost every lab. Three things to know before you start:
+- **Use attributes `0x1000`** (a 64 TiB limit), not 0. With 0, Part 3's address check refuses the GPU heap on a PC whose driver maps it above 1 TiB, and the test fails with the allocation in RAM.
+- **Free through the HLE `VirtualFree`** (`HleFind("kernel32.dll", "VirtualFree")`), never with `VirtualFree` directly: the third allocation is driver memory, and only Part 3's hook knows to release the resource instead.
+- **Use a size no other test uses** (1 MiB + 64 KiB, say). The learned table lives for the whole test run, and another test's allocations of the same signature would change what's been learned.
+
+<details>
+<summary>One way to write it</summary>
+
+```cpp
+  // One probation run of `w` with writes only, through to its end.
+  static void CleanProbation(Memory::Region *w) {
+    for (uint32_t i = 0; i < Memory::kProbation && w->probing; i++) {
+      w->base[(i % 16) * Memory::BLOCK] = uint8_t(i);
+      Gpu::Translate(w->base, 1 << 20);
+      Gpu::Execute(nullptr, 0);
+    }
+  }
+
+  TEST_METHOD(WriteOnlyKindsGoToVram) {
+    Gpu::Init();
+    if (!Gpu::uploadHeaps) return;
+    auto valloc = (XMemVirtualAllocFn)HleFind("xmem.dll", "XMemVirtualAlloc");
+    using FreeFn = BOOL(WINAPI *)(void *, SIZE_T, DWORD);
+    auto vfree = (FreeFn)HleFind("kernel32.dll", "VirtualFree");
+    const SIZE_T size = (1 << 20) + Memory::BLOCK;
+    const ULONG64 attributes = 0x1000;
+    for (int n = 0; n < 2; n++) {   // two clean probations of this kind
+      void *p = valloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, attributes, 0x804);
+      Memory::Region *w = Memory::Find(p);
+      Assert::IsTrue(w && w->probing, L"a new kind starts on probation");
+      CleanProbation(w);
+      vfree(p, 0, MEM_RELEASE);
+    }
+    auto *p = (uint8_t *)valloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, attributes, 0x804);
+    Memory::Region *r = Memory::Find(p);
+    Assert::IsTrue(r->kind == Memory::Kind::CpuWriteGpuRead && r->gpu != 0, L"placed in a GPU heap");
+    Assert::AreEqual(r->gpu + 12345, Gpu::Translate(p + 12345, 1), L"no mirror: the heap's own address");
+    Memory::Region *dst = Watched(1 << 20);
+    p[100] = 0x3C;                       // a CPU write, then straight to the GPU
+    GpuCopy(dst->base, p, 64 * 1024);    // lab 10's helper: Locate gives the heap's resource
+    Assert::AreEqual(0x3C, int(((volatile uint8_t *)dst->base)[100]), L"the GPU read the CPU's write");
+    Release(dst->base);
+    Assert::IsTrue(vfree(p, 0, MEM_RELEASE) != FALSE);
+    Assert::IsNull(Memory::Find(p), L"released");
+  }
+```
+
+`Locate` must return `r->resource` for such a region, as Part 3 says for `Translate`.
+</details>
 
 ---
 

@@ -358,12 +358,29 @@ static BOOL WINAPI TitleWriteFile(HANDLE h, const void *buffer, DWORD n, DWORD *
   Memory::Touch(buffer, n, false);   // the kernel will read it
   return WriteFile(h, buffer, n, written, o);
 }
-// in a table of their own, filesExports[], with entries for
-// "api-ms-win-core-file-l1-1-0.dll" (the name the title imports them by)
-// and "kernel32.dll".
 ```
 
-Add `filesExports` to the module list in `Hle.cpp`, as lab 2 did for xmem: an `extern` declaration and one line in `modules[]`.
+Put them in a new `src/HLE/Files.cpp`, inside `namespace HLE { namespace Files {` like every file in `src/HLE`, with a table of their own and its count:
+
+```cpp
+extern const HleExport filesExports[] = {
+    {"kernel32.dll",                    "ReadFile",  (void *)&TitleReadFile},
+    {"kernel32.dll",                    "WriteFile", (void *)&TitleWriteFile},
+    {"api-ms-win-core-file-l1-1-0.dll", "ReadFile",  (void *)&TitleReadFile},   // the name the title imports them by
+    {"api-ms-win-core-file-l1-1-0.dll", "WriteFile", (void *)&TitleWriteFile},
+};
+extern const size_t filesExportsCount = sizeof(filesExports) / sizeof(filesExports[0]);
+```
+
+Register it in `Hle.cpp` as lab 2 did for xmem, inside `namespace HLE`:
+
+```cpp
+namespace Files { extern const HleExport filesExports[]; extern const size_t filesExportsCount; }
+// ... and one more line in modules[]:
+    {Files::filesExports, Files::filesExportsCount},
+```
+
+Add `Files.cpp` to **both** projects. `Hle.cpp` names `filesExports` and `filesExportsCount`, so a project that doesn't compile `Files.cpp`, or a `Files.cpp` without the count, fails to link with `unresolved external symbol HLE::Files::...`. And check that both `WriteFile` rows point at `TitleWriteFile`: pointing one at `TitleReadFile` by a copy-paste slip compiles fine, and turns the title's writes into reads. Part 7's `WriteFileFromGpuWrittenMemory` catches it.
 
 - **`Touch` only calls `TouchBlock` where something needs doing**, so for ordinary memory it costs one `Find` per region it crosses.
 - **The `B_PROBE` and `B_RO` conditions** are for labs 11 and 12; they're harmless now.
@@ -403,6 +420,16 @@ static uint64_t GpuCopy(void *dst, const void *src, size_t bytes) {
 
 (Waiting with `Completed()` in a loop, rather than `Wait`, keeps the test honest: `Wait` would copy down `B_READS` blocks, and some tests check that the *trap* does it.)
 
+Each test frees its regions at the end. A region left mirrored is refreshed by every later `Execute`, so it would show up in other tests' upload counts (lab 09's "Prove it" explains how). A small helper:
+
+```cpp
+// Unlists and frees a region a test made (lab 09: Execute then skips and drops it).
+static void Release(void *p) {
+  Memory::Remove(p);
+  VirtualFree(p, 0, MEM_RELEASE);
+}
+```
+
 ```cpp
   TEST_METHOD(GpuWritesComeBackOnFirstTouch) {
     InstallOnce();
@@ -415,6 +442,8 @@ static uint64_t GpuCopy(void *dst, const void *src, size_t bytes) {
     Assert::AreEqual(0x5A, int(((volatile uint8_t *)b->base)[1000]), L"read through the trap");
     Assert::AreEqual(traps + 1, uint64_t(Memory::stats.gpuTraps), L"one trap for the run");
     Assert::AreEqual(0x5A, int(b->base[256 * 1024 - 1]), L"its neighbours came with it");
+    Release(a->base);
+    Release(b->base);
   }
 
   TEST_METHOD(KnownReadRangesComeBackAtTheFence) {
@@ -431,6 +460,8 @@ static uint64_t GpuCopy(void *dst, const void *src, size_t bytes) {
     Assert::IsTrue((b->block[0] & Memory::B_GPU) == 0, L"copied at the fence");
     Assert::AreEqual(2, int(((volatile uint8_t *)b->base)[0]));
     Assert::AreEqual(traps, uint64_t(Memory::stats.gpuTraps), L"no trap needed");
+    Release(a->base);
+    Release(b->base);
   }
 
   TEST_METHOD(UploadsSkipBlocksTheGpuWrote) {
@@ -443,6 +474,8 @@ static uint64_t GpuCopy(void *dst, const void *src, size_t bytes) {
     Gpu::Execute(nullptr, 0);
     Assert::AreEqual(up, uint64_t(Memory::stats.uploadBlocks), L"b's block wasn't overwritten with stale RAM");
     Assert::AreEqual(7, int(((volatile uint8_t *)b->base)[5]));
+    Release(a->base);
+    Release(b->base);
   }
 
   TEST_METHOD(ReadFileIntoGpuWrittenMemory) {
@@ -459,10 +492,41 @@ static uint64_t GpuCopy(void *dst, const void *src, size_t bytes) {
     SetFilePointer(f, 0, nullptr, FILE_BEGIN);
     using ReadFn = BOOL(WINAPI *)(HANDLE, void *, DWORD, DWORD *, OVERLAPPED *);
     auto read = (ReadFn)HleFind("api-ms-win-core-file-l1-1-0.dll", "ReadFile");
-    Assert::IsTrue(read(f, b->base, 5, &n, nullptr) != FALSE, L"the buffer was prepared");
-    Assert::AreEqual(0, memcmp(b->base, "hello", 5));
+    BOOL ok = read(f, b->base, 5, &n, nullptr);
+    DWORD error = GetLastError();
     CloseHandle(f);
     DeleteFileW(path);
+    Assert::IsTrue(ok != FALSE, (L"the buffer was prepared, error " + std::to_wstring(error)).c_str());
+    Assert::AreEqual(0, memcmp(b->base, "hello", 5));
+    Release(a->base);
+    Release(b->base);
+  }
+
+  // The other direction: WriteFile from GPU-written memory must write the
+  // GPU's bytes, not stale RAM.
+  TEST_METHOD(WriteFileFromGpuWrittenMemory) {
+    InstallOnce();
+    Gpu::Init();
+    Memory::Region *a = Watched(1 << 20), *b = Watched(1 << 20);
+    memcpy(a->base, "world", 5);
+    GpuCopy(b->base, a->base, 64 * 1024);   // b's block 0: no access, "world" in the mirror
+    wchar_t path[MAX_PATH];
+    GetTempPathW(MAX_PATH, path);
+    wcscat_s(path, L"wolfhound_lab10w.bin");
+    HANDLE f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    using WriteFn = BOOL(WINAPI *)(HANDLE, const void *, DWORD, DWORD *, OVERLAPPED *);
+    auto write = (WriteFn)HleFind("api-ms-win-core-file-l1-1-0.dll", "WriteFile");
+    DWORD n;
+    BOOL ok = write(f, b->base, 5, &n, nullptr);
+    char back[5] = {};
+    SetFilePointer(f, 0, nullptr, FILE_BEGIN);
+    ReadFile(f, back, 5, &n, nullptr);
+    CloseHandle(f);
+    DeleteFileW(path);
+    Assert::IsTrue(ok != FALSE, L"the buffer was prepared");
+    Assert::AreEqual(0, memcmp(back, "world", 5), L"the GPU's bytes were written");
+    Release(a->base);
+    Release(b->base);
   }
 ```
 
@@ -477,7 +541,7 @@ static uint64_t GpuCopy(void *dst, const void *src, size_t bytes) {
 - [ ] `CopyDown` works in batches, resets write watch per block, and re-applies protection;
 - [ ] the trap copies down runs, and `Wait` copies down `B_READS` blocks;
 - [ ] `Touch` exists, and `ReadFile`/`WriteFile` use it;
-- [ ] `Lab10` tests pass, and you've seen `ReadFileIntoGpuWrittenMemory` fail without `Touch`.
+- [ ] `Lab10` tests pass (five), and you've seen `ReadFileIntoGpuWrittenMemory` fail without `Touch`.
 
 ---
 

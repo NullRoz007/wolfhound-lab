@@ -58,7 +58,32 @@ void Passed(Region &r, const std::vector<uint32_t> &uploaded, bool anyWritten) {
 }
 ```
 
-In `Refresh` (lab 09), collect the uploaded block numbers in a second reused vector and pass it.
+Keep the old two-argument form as an inline overload in `Memory.h`. Lab 06's `Pass` test helper and anything else that calls `Passed(r, anyWritten)` then compile unchanged:
+
+```cpp
+inline void Passed(Region &r, bool anyWritten) { Passed(r, {}, anyWritten); }
+```
+
+In `Refresh` (lab 09), collect the uploaded block numbers in a second reused vector and pass it. And add the line lab 09 warned about ("each one adds a line here"): a page-pool block with **no pages mapped** is still a placeholder, and reading it faults.
+
+```cpp
+  static std::vector<uint32_t> blocks, uploaded;
+  blocks.clear();
+  uploaded.clear();
+  Memory::DirtyBlocks(r, blocks);
+  auto &m = *(Mirror *)r.mirror;
+  for (uint32_t b : blocks) {
+    if (!m.mapped[b]) continue;
+    if (!r.watched && !(r.block[b] & Memory::B_VIEW)) continue;   // a placeholder: no pages, nothing to read
+    uploaded.push_back(b);
+    // ... lab 09's copy, unchanged
+  }
+  Memory::Passed(r, uploaded, !blocks.empty());
+```
+
+Why it's needed: `Translate` maps tiles for the whole range it's given, and lab 08 marks every freshly mapped tile's block. For a pool, most of that range may be placeholders with no pages yet. Without the check, `Refresh`'s `memcpy` reads a placeholder **while holding the region's lock**. That faults, the handler runs on the same thread and tries to take the same lock, and the thread deadlocks (lab 06's rule 1). Part 5's `AWriteMarksEveryMappingOfThePage` maps 2 blocks of 16 and translates all 16. Without the line, it hangs. The mark isn't lost: when pages are mapped there later, `ViewsChanged` marks the blocks again.
+
+Add the counters this lab uses to `Stats` as you go: `poolTraps` and `aliases` (lab 12 lists the full set).
 
 **Only blocks that were uploaded get trapped.** A view block whose tile isn't mapped yet stays read/write: nothing on the GPU needs to stay in step with it, and when its tile is first mapped, lab 08's mark uploads it whole. Trapping it would cost a fault for nothing.
 
@@ -146,7 +171,7 @@ struct Slice {
 ```
 
 - In `XMemMapPhysicalPages`, for each page of a run: `g_pages[p].at.push_back(address)`. If `at` wasn't empty before, count `stats.aliases++`.
-- In `UnmapRange`, for each page of a view: remove that address from its `at`.
+- In `UnmapRange`, for each page of a view: remove that address from its `at`, and call `ViewsChanged(..., false)` (Part 2) for the view.
 
 That needs each view to remember its pages. Store them with the view, and make `g_views` a `std::map` (sorted) so Part 3 can find the view *containing* an address:
 
@@ -156,6 +181,42 @@ struct View {
   std::vector<ULONG_PTR> pages;
 };
 static std::map<uintptr_t, View> g_views;   // view start -> its pages; sorted for lookups
+```
+
+`UnmapRange` then becomes:
+
+```cpp
+static void UnmapRange(uintptr_t a, SIZE_T bytes) {
+  for (uintptr_t at = a; at < a + bytes;) {
+    auto v = g_views.find(at);
+    if (v == g_views.end()) {
+      at += PAGE;
+      continue;
+    }
+    for (size_t k = 0; k < v->second.pages.size(); k++) {   // these pages aren't mapped here any more
+      auto page = g_pages.find(v->second.pages[k]);
+      if (page != g_pages.end()) std::erase(page->second.at, (uint8_t *)(at + k * PAGE));
+    }
+    UnmapViewOfFile2(GetCurrentProcess(), (void *)at, MEM_PRESERVE_PLACEHOLDER);
+    ViewsChanged((uint8_t *)at, v->second.bytes, false);
+    at += v->second.bytes;
+    g_views.erase(v);
+  }
+}
+```
+
+And in `XMemMapPhysicalPages`, after each run's `MapViewOfFile3`:
+
+```cpp
+    View &view = g_views[(uintptr_t)at];
+    view.bytes = run * PAGE;
+    view.pages.assign(pages + i, pages + i + run);
+    for (size_t k = 0; k < run; k++) {
+      Slice &slice = g_pages[pages[i + k]];
+      if (!slice.at.empty()) stats.aliases++;   // a second address: an alias
+      slice.at.push_back(at + k * PAGE);
+    }
+    ViewsChanged(at, run * PAGE, true);
 ```
 
 ### Marking the other mappings
@@ -168,8 +229,12 @@ static std::map<uintptr_t, View> g_views;   // view start -> its pages; sorted f
 void AliasesWritten(const void *a);
 ```
 
+**Where these go in `Xmem.cpp`.** `Xmem.cpp`'s code is inside `namespace HLE { namespace XMem {`. A definition of `Memory::AliasesWritten` can't be inside that: C++ only allows a qualified definition in a namespace that encloses the declaration's, and `HLE::XMem` doesn't enclose `Memory`. The compiler stops with "definition of 'Memory::AliasesWritten' is not in namespace enclosing 'Memory'". Put them at the end of the file, after the two namespaces close, with `using namespace HLE::XMem;` so `g_pages` and the rest are found. The same goes for Part 4's `PageBytes` and `PageWritten`.
+
 ```cpp
-// Xmem.cpp
+// Xmem.cpp, at the end, outside HLE::XMem
+using namespace HLE::XMem;
+
 void Memory::AliasesWritten(const void *a) {
   std::vector<uint8_t *> others;
   {
@@ -219,16 +284,20 @@ uint8_t *PageBytes(ULONG_PTR page);   // implemented in Xmem.cpp (lab 03's `ours
 void PageWritten(ULONG_PTR page);     // every place the title maps it is marked
 
 // Xmem.cpp
+// Our own view of a page; null: no such page.
 uint8_t *Memory::PageBytes(ULONG_PTR page) {
   std::lock_guard<std::mutex> hold(g_physical);
-  return g_pages[page].ours;
+  auto it = g_pages.find(page);
+  return it == g_pages.end() ? nullptr : it->second.ours;
 }
 
 void Memory::PageWritten(ULONG_PTR page) {
   std::vector<uint8_t *> at;
   {
     std::lock_guard<std::mutex> hold(g_physical);
-    at = g_pages[page].at;
+    auto it = g_pages.find(page);
+    if (it == g_pages.end()) return;
+    at = it->second.at;
   }
   for (uint8_t *a : at)
     if (Region *r = Find(a)) {
@@ -246,6 +315,8 @@ The DirectStorage side is one line after its `memcpy` into a page:
     memcpy(Memory::PageBytes(pages[i]) + at, bytes + done, take);
     Memory::PageWritten(pages[i]);   // the title's views of it aren't watched
 ```
+
+**`find`, not `g_pages[page]`.** `operator[]` would *insert* an empty entry for an unknown page number. For `PageBytes` that returns the right answer (a null view) but grows the map with every bad number; DirectStorage relies on null meaning "no such page" (DS lab 05).
 
 `Changed` also clears `B_GPU`. New file data replaces a GPU result, and that's the right call: DirectStorage writes come after whatever the GPU did earlier.
 
@@ -284,6 +355,8 @@ using MapPagesFn = void *(WINAPI *)(void *, SIZE_T, const ULONG_PTR *);
     Gpu::Execute(nullptr, 0);
     Assert::AreEqual(up + 2, uint64_t(Memory::stats.uploadBlocks), L"just blocks 1 and 5");
     Assert::AreEqual(5, int(ReadMirror(v + 5 * Memory::BLOCK, 1)[0]));
+    map(v, 16, nullptr);   // unmapped and unlisted: later tests' counts don't see it
+    Memory::Remove(v);
   }
 
   TEST_METHOD(AWriteMarksEveryMappingOfThePage) {
@@ -303,6 +376,9 @@ using MapPagesFn = void *(WINAPI *)(void *, SIZE_T, const ULONG_PTR *);
     v[10] = 77;                               // a write through block 0
     Gpu::Execute(nullptr, 0);
     Assert::AreEqual(77, int(ReadMirror(v + 8 * Memory::BLOCK + 10, 1)[0]), L"block 8's mirror saw it");
+    map(v, 1, nullptr);
+    map(v + 8 * Memory::BLOCK, 1, nullptr);
+    Memory::Remove(v);
   }
 ```
 
@@ -315,4 +391,4 @@ using MapPagesFn = void *(WINAPI *)(void *, SIZE_T, const ULONG_PTR *);
 - [ ] every page knows all its addresses; writes and `PageWritten` mark all of them;
 - [ ] `stats.aliases` and `stats.poolTraps` count;
 - [ ] `Lab11` tests pass;
-- [ ] run the title, and write down `aliases` after reaching the menu. It decides whether Part 3's limitation matters.
+- [ ] once the title gets as far as its menu, write down `aliases`. It decides whether Part 3's limitation matters. (Today the title stops at start-up, before it maps any pages: see DS lab 02. Come back to this when it gets further.)

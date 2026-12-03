@@ -1,12 +1,12 @@
 # Lab DS 05: physical page destinations
 
-**Goal:** requests that write into **physical pages** by number, memory lab 03's pages, instead of into an address. You'll fix two things in `Xmem.cpp` that page numbers depend on, give the memory system a way to hand out your own view of any page, and write requests into pages from any offset.
+**Goal:** requests that write into **physical pages** by number, memory lab 03's pages, instead of into an address. You'll check two things in `Xmem.cpp` that page numbers depend on, use memory lab 11's own view of any page, and write requests into pages from any offset.
 
 **Time:** about a day.
 
 **You'll touch:** `src/HLE/Xmem.cpp`, `include/Memory.h`, `src/HLE/DStorage.cpp`, `DStorageTests.cpp`.
 
-**Before you start:** lab 04 is done, and you're comfortable with memory lab 03 (sections, views, placeholders and your `pageMap`).
+**Before you start:** lab 04 is done, and memory labs 03 and 11 are done (sections, views, placeholders, your page map, and `Memory::PageBytes`/`PageWritten`).
 
 ---
 
@@ -56,20 +56,22 @@ This is Rule 1 from lab 03 at work. **The title fills these lists in during its 
 
 ---
 
-## Part 2: Two fixes in `Xmem.cpp` first
+## Part 2: Two checks in `Xmem.cpp` first
 
-Page numbers get a new reader: DirectStorage. Two things in your memory lab 03 code that never mattered before matter now.
+Page numbers get a new reader: DirectStorage. Two things in your memory lab 03 code that might never have mattered before matter now. Memory lab 03 does both correctly; check that your code does.
 
 ### Page 0 must mean "no page"
 
+Memory lab 03 starts handing out page numbers at `0x100000` ("0 means none"). If your counter starts at 0 instead:
+
 ```cpp
-static uint64_t nextPage;   // starts at 0
+static uint64_t nextPage;   // starts at 0: wrong
 ```
 
-Your first page is number 0. But in the title's page lists, and in its page tables, **0 means "nothing here"**: an address never mapped, a list entry not filled in yet. NVictory relies on that to notice a list the title hasn't finished writing. If 0 is also a real page, a missing entry would silently write into your first page, which belongs to someone else. Start at 1:
+then your first page is number 0. But in the title's page lists, and in its page tables, **0 means "nothing here"**: an address never mapped, a list entry not filled in yet. NVictory relies on that to notice a list the title hasn't finished writing. `XMemMapPhysicalPagesScatter` already treats 0 as "unmap". If 0 is also a real page, a missing entry would silently write into your first page, which belongs to someone else. Start where lab 03 does:
 
 ```cpp
-static uint64_t nextPage = 1;   // 0 is never a page: it means "none"
+static uint64_t nextPage = 0x100000;   // 0 is never a page: it means "none"
 ```
 
 Nothing else changes. Page numbers are opaque to the title, which stores and passes back whatever you gave it.
@@ -82,7 +84,7 @@ static BOOL WINAPI XMemFreePhysicalPages(SIZE_T count, const ULONG_PTR *pages) {
   for (size_t i = 0; i < count; i++) pageMap.erase(i);
 ```
 
-`erase(i)` erases by **loop index**: pages 0, 1, 2... whatever was asked. The title freeing pages 731 and 732 actually removes pages 0 and 1 from your map, and 731 and 732 stay listed. From this lab on, that matters: a request naming page 0 or 1 would fail, and one naming freed page 731 would "succeed" into memory the title considers gone. Erase the page numbers:
+If your loop looks like that, `erase(i)` erases by **loop index**: pages 0, 1, 2... whatever was asked. The title freeing pages 731 and 732 actually removes pages 0 and 1 from your map, and 731 and 732 stay listed. From this lab on, that matters: a request naming page 0 or 1 would fail, and one naming freed page 731 would "succeed" into memory the title considers gone. Erase the page numbers:
 
 ```cpp
   for (size_t i = 0; i < count; i++) pageMap.erase(pages[i]);
@@ -92,37 +94,19 @@ static BOOL WINAPI XMemFreePhysicalPages(SIZE_T count, const ULONG_PTR *pages) {
 
 ## Part 3: The memory system's side
 
-DirectStorage shouldn't reach into `Xmem.cpp`'s private map. Give it two functions in `Memory.h`:
+DirectStorage shouldn't reach into `Xmem.cpp`'s private map. Memory lab 11, Part 4, already gave it the two functions it needs:
 
 ```cpp
-// include/Memory.h, inside namespace Memory, at the end
-
-// Physical pages (Xmem.cpp). DirectStorage writes pages through our own view.
-uint8_t *PageBytes(ULONG_PTR page);   // null: no such page
+// include/Memory.h
+uint8_t *PageBytes(ULONG_PTR page);   // our own view of a page; null: no such page
 void PageWritten(ULONG_PTR page);     // a page's bytes changed behind the title's back
 ```
 
-Implement both in `Xmem.cpp`, where `pageMap` lives, just before `xmemExports`:
+Check two things in them before DirectStorage relies on them:
+- **`PageBytes` returns null for a page that doesn't exist.** Part 4 fails the request on a null page. It must use `find`, not `pageMap[page]`: `operator[]` would *insert* an empty entry for an unknown page and return its null view. That's the right answer, but it grows the map every time a bad page number arrives. `find` only looks. `PageWritten` should `find` too, and do nothing for an unknown page.
+- **Both take `physicalLock`.** It already guards the page map against the title's own allocate, free and map calls. A worker (lab 06) looking a page up while the title's thread frees pages must not see the map mid-change.
 
-```cpp
-// --- DirectStorage (lab DS 05): our own view of a page, and the hook that
-// tells the memory system it changed.
-uint8_t *Memory::PageBytes(ULONG_PTR page) {
-  std::lock_guard<std::mutex> hold(physicalLock);
-  auto it = pageMap.find(page);
-  return it == pageMap.end() ? nullptr : it->second.view;
-}
-
-void Memory::PageWritten(ULONG_PTR page) {
-  // Memory lab 11, Part 4, fills this in: every place the title maps the
-  // page is marked changed. Until the GPU mirror exists, nothing reads it.
-  (void)page;
-}
-```
-
-- **`find`, not `pageMap[page]`.** `operator[]` would *insert* an empty entry for an unknown page and return its null `view`. That's the right answer, but it grows the map every time a bad page number arrives. `find` only looks.
-- **The lock.** `physicalLock` already guards `pageMap` against the title's own allocate, free and map calls. A worker (lab 06) looking a page up while the title's thread frees pages must not see the map mid-change.
-- **`PageWritten` does nothing yet, on purpose.** The title's views of a page aren't write-watched (memory lab 05: views can't be), and a write through *your* view doesn't trip the title's protections either. So the memory system can't see this write by itself. Once the GPU mirror exists (memory labs 08–11), a page's new contents must be uploaded, and this hook is how DirectStorage says "these changed". Memory lab 11, Part 4, gives it a body. It calls this function `PageWritten`, and its `PageBytes` is the one you just wrote. Calling the hook now means DirectStorage needs no change later.
+`PageWritten` matters because the title's views of a page aren't write-watched (memory lab 05: views can't be), and a write through *your* view doesn't trip the title's protections either. So the memory system can't see this write by itself. `PageWritten` marks every block where the title maps the page, and the next `Execute` uploads it to the GPU mirror (memory lab 11).
 
 ---
 
@@ -261,9 +245,9 @@ TEST_CLASS(LabDs05Pages) {
 
 ## Done when
 
-- [ ] page numbers start at 1, and freeing removes the pages named;
-- [ ] `Memory::PageBytes` returns your view of a page, or null;
-- [ ] `Memory::PageWritten` exists and is called after each page is written;
+- [ ] page 0 is never handed out, and freeing removes the pages named;
+- [ ] `Memory::PageBytes` (memory lab 11) returns your view of a page, or null for an unknown one;
+- [ ] `Memory::PageWritten` is called after each page is written;
 - [ ] requests write page lists from any offset, plain or zlib;
 - [ ] `LabDs05Pages` passes.
 

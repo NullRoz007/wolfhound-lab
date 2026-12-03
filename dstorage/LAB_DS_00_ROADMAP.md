@@ -2,7 +2,7 @@
 
 These labs implement the console's **DirectStorage**, the API the title loads its game data through, in Wolfhound. You'll build it in eight steps, from "what is a COM object" up to a pool of worker threads that reads, decompresses and writes data into the title's memory, with a disk cache in front of the source files.
 
-Every piece of code here was built and tested against Wolfhound as it stands after memory lab 06. The finished implementation passes all 22 tests in these labs, and on the title it does exactly what the labs say it will.
+Every piece of code here was built and tested against Wolfhound as it stands after **all twelve memory labs**, with its namespaces (`HLE::XMem`, `PE`, ...). The finished implementation passes all 22 tests in these labs alongside the memory labs' tests, and on the title it does exactly what the labs say it will.
 
 ---
 
@@ -88,7 +88,17 @@ The title calls `DStorageGetFactory` and the factory's staging-buffer method, th
 - **The loader labs**, all of them. You'll reuse the HLE table (`HleExport`, `HleFind`), the `[missing]` stubs, and the thunk-writing from the TLS sub-lab.
 - **Memory labs 01 to 03**: virtual memory, `XMemVirtualAlloc`, and especially **physical pages** (lab 03). Lab 05 here writes into those pages.
 - **Memory labs 04 to 06** are strongly recommended. Lab 03 here makes one design choice (read files into a buffer of yours, never straight into title memory) whose reason is lab 06's traps.
-- Memory lab 11 comes later. Lab 05 here adds a one-line hook, `Memory::PageWritten`, that memory lab 11 fills in.
+- **Memory lab 11** gave you `Memory::PageBytes` (your own view of a page) and `Memory::PageWritten` (mark every place the title maps it). Lab 05 here writes pages through them.
+
+### Namespaces
+
+Everything in `src/HLE` lives in `namespace HLE { namespace <Module> {`: `HLE::XMem`, `HLE::D3D12`, `HLE::Files`. These labs follow it:
+- `Objects` (lab 01) is `HLE::Objects`;
+- DirectStorage's shapes and code (labs 02–06) are `HLE::DStorage`;
+- `HleSetTitleDir` and `HleHostPath` (lab 02) go in `Hle.h`'s `namespace HLE`;
+- the hot cache (lab 07) lives in `src/DStorage`, outside `HLE`, as `HotCache`, like `Memory` and `Gpu`.
+
+The tests say `using namespace HLE;`, so they write `DStorage::Request` and `Objects::Table` as before.
 
 ---
 

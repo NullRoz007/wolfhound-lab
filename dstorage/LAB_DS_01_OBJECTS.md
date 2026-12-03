@@ -155,6 +155,7 @@ So `ObjectSlotMissing(info, this, a1, a2)` sees which slot was called, on which 
 #pragma once
 #include <Windows.h>
 
+namespace HLE {
 // Console interfaces are COM objects: the title holds a pointer to an
 // object whose first field points at a table of functions (its "slots"),
 // and calls slot N to use it. These build such tables. Slots 0-2 are
@@ -176,6 +177,7 @@ void **Table(const char *name, int slots);
 void SetSlot(void **table, int slot, void *function);
 
 }  // namespace Objects
+}  // namespace HLE
 ```
 
 ```cpp
@@ -186,6 +188,7 @@ void SetSlot(void **table, int slot, void *function);
 #include <cstdio>
 #include <cstring>
 
+namespace HLE {
 namespace Objects {
 
 // What one unimplemented slot knows about itself.
@@ -251,7 +254,10 @@ void **Table(const char *name, int slots) {
 void SetSlot(void **table, int slot, void *function) { table[slot] = function; }
 
 }  // namespace Objects
+}  // namespace HLE
 ```
+
+`Objects` sits inside `HLE`, like every module in `src/HLE` (the roadmap's "Namespaces").
 
 Line by line, the parts that aren't obvious:
 - **The byte encodings.** `48 B9 imm64` is `mov rcx, imm64` and `48 B8 imm64` is `mov rax, imm64`, the same two your `MakeStub` writes. `4D 89 C1` is `mov r9, r8`: `89` is "move register to register", `C1` picks the two registers, and the `4D` prefix makes it 64-bit and selects the extended registers r8–r15. The TLS sub-lab takes this encoding apart in detail.
@@ -275,6 +281,8 @@ Now give the title a factory: a scaffold one, with every slot after 2 still miss
 #include "Hle.h"
 #include "Objects.h"
 
+namespace HLE {
+namespace DStorage {
 // XCRDAPI.dll's one export: (interface id, out) -> the factory.
 static HRESULT WINAPI DStorageGetFactory(REFIID iid, void **out) {
   static Objects::Object factory{Objects::Table("dstorage factory", 16), 1, "dstorage factory"};
@@ -286,23 +294,28 @@ extern const HleExport dstorageExports[] = {
     {"XCRDAPI.dll", "DStorageGetFactory", (void *)&DStorageGetFactory},
 };
 extern const size_t dstorageExportCount = sizeof(dstorageExports) / sizeof(dstorageExports[0]);
+}  // namespace DStorage
+}  // namespace HLE
 ```
 
 Two details:
 - **`static Objects::Object factory{...}`** inside the function is created the first time the function runs, and C++ guarantees that happens exactly once, even if two threads call it at the same moment (a "magic static"). There's one factory for the whole process, as on the console.
 - **16 slots.** The factory interface has grown to about 16 methods. A table that's too long costs nothing. A table that's too short would make the title read past its end, into whatever memory follows.
 
-Register the table in `Hle.cpp`, as you did for xmem and D3D12:
+Register the table in `Hle.cpp`, inside `namespace HLE`, as you did for xmem, D3D12 and files:
 
 ```cpp
-extern const HleExport dstorageExports[]; extern const size_t dstorageExportCount;
+namespace DStorage { extern const HleExport dstorageExports[]; extern const size_t dstorageExportCount; }
 
 static const std::span<const HleExport> modules[] = {
-    {xmemExports, xmemExportCount},
-    {d3d12xExports, d3d12xExportCount},
-    {dstorageExports, dstorageExportCount},
+    {XMem::xmemExports, XMem::xmemExportCount},
+    {D3D12::d3d12xExports, D3D12::d3d12xExportCount},
+    {Files::filesExports, Files::filesExportsCount},
+    {DStorage::dstorageExports, DStorage::dstorageExportCount},
 };
 ```
+
+The `extern` declaration must be in the same namespace as the definition. Declared at global scope, it names a different `dstorageExports` that nobody defines, and the link fails with `unresolved external symbol`.
 
 Add `Objects.cpp` and `DStorage.cpp` to **both** projects (Wolfhound and WolfhoundTests), and `Objects.h` to Wolfhound's header files.
 
@@ -335,6 +348,7 @@ Create `WolfhoundTests/DStorageTests.cpp` and add it to the test project. It sta
 #include "libdeflate.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+using namespace HLE;
 using DStorage::Request;
 
 namespace WolfhoundTests {

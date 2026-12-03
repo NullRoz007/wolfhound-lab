@@ -23,6 +23,7 @@ The id this title asks for is `{62959D11-D45F-4884-A0A3-F7862EA243AE}`. Start a 
 #include <cstddef>
 #include <cstdint>
 
+namespace HLE {
 // The console's DirectStorage (XCRDAPI.dll): the shapes the title passes us.
 namespace DStorage {
 
@@ -41,6 +42,7 @@ struct QueueDesc {
 static_assert(sizeof(QueueDesc) == 0x20, "the title's layout");
 
 }  // namespace DStorage
+}  // namespace HLE
 ```
 
 Map the GUID's text to the initializer: the first group is `Data1`, the next two are `Data2` and `Data3`, and the last eight bytes are `Data4`, in the order written.
@@ -74,8 +76,7 @@ The title opens its files by console paths: `G:\...` for its own package, `T:\..
 Paths are **wide strings**: `const wchar_t *`, UTF-16, written `L"G:\\..."` in C++. Windows' `...W` functions (like `CreateFileW`) take them, and so does the console's DirectStorage.
 
 ```cpp
-// include/Hle.h: add
-#include <string>
+// include/Hle.h: add #include <string> at the top, and these inside namespace HLE
 
 // The folder the title's executable is in: what its G: drive means.
 void HleSetTitleDir(const char *exePath);
@@ -85,7 +86,8 @@ std::wstring HleHostPath(const wchar_t *path);
 ```
 
 ```cpp
-// src/HLE/Hle.cpp: add at the end
+// src/HLE/Hle.cpp: add #include <cwctype> (for towupper), and these at the
+// end, inside namespace HLE
 
 // --- title paths
 static std::wstring titleDir;
@@ -136,7 +138,7 @@ Tell Hle where the title lives, in `main`, before anything binds:
 #include "Hle.h"
 ...
   const char *title = "A:\\Game\\GameDump\\game_scarlett_master.exe";
-  HleSetTitleDir(title);   // the title's G: drive is this folder
+  HLE::HleSetTitleDir(title);   // the title's G: drive is this folder
   PEImage image = PELoader::Resolve(title);
 ```
 
@@ -174,7 +176,8 @@ From here on, `DStorage.cpp` grows. Replace lab 01's version with this start:
 #include <mutex>
 #include <vector>
 
-using namespace DStorage;
+namespace HLE {
+namespace DStorage {
 
 struct File {
   Objects::Object base;
@@ -194,6 +197,8 @@ struct Queue {
 
 static void **g_fileTable, **g_statusTable, **g_queueTable;
 ```
+
+Everything from here to the export table goes inside the two namespaces, and the file ends with lab 01's `dstorageExports` and two closing braces. The labs' snippets leave the namespace lines out.
 
 `NOMINMAX` comes first, before any include, for the same reason as in `Memory.cpp`. Later labs use `std::min`, which `<Windows.h>`'s `min` macro would otherwise break.
 
