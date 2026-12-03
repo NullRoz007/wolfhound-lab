@@ -84,6 +84,11 @@ static UINT64 RingAlloc(UINT64 bytes) {
   }
   UINT64 at = g_ringAt;
   g_ringAt += bytes;
+  // 4. The end of the ring is its start. Without this, a block that ends
+  //    exactly at RING leaves g_ringAt == RING: step 1 sees offset 0 in a
+  //    segment ("it fits"), and the next block gets segment 16, past the end
+  //    of g_segFence.
+  if (g_ringAt == RING) g_ringAt = 0;
   return at;
 }
 ```
@@ -92,6 +97,7 @@ static UINT64 RingAlloc(UINT64 bytes) {
 - **Step 2** is the rare case: one submission uploads more than 256 MiB (a level load, say). The open list can't wait for its *own* fence, because it hasn't been submitted, so we submit it early (`FlushUploads`) and carry on with a new list. Order is still right: the flushed copies run before everything submitted after them.
 - **Step 3** is the normal case. Usually the segment's last user finished long ago, and `WaitFence` returns without a system call. When it doesn't, we wait: correct, merely slow, and counted in `waitMicros` (lab 12).
 - **`PENDING` is a marker, not a fence value:** "the list I'm recording uses this; it gets its real value when submitted".
+- **Step 4** matters because blocks are exactly 64 KiB, so the ring often fills *exactly*. Step 1 only wraps when a block doesn't fit, and at `RING` it "fits" (offset 0). Then `g_segFence[16]` is read out of bounds; whatever is there becomes a fence value to wait for, usually one the GPU never reaches, and the thread hangs. After step 4, the next block lands at the start of segment 0, which the open list may already use: that's step 2's case, as it should be.
 
 > **Exercise 1.1:** why does step 2 check `g_ringAt % SEG == 0`? What would go wrong without it?
 
@@ -262,6 +268,7 @@ static std::vector<uint8_t> ReadMirror(const void *a, size_t n) {
     InstallOnce();
     Gpu::Init();
     Memory::Region *r = Watched(1 << 20);
+    memset(r->base, 0, 1 << 20);     // first touch of every page (see below)
     memset(r->base, 0x5A, 200000);   // written before the GPU ever saw it
     Gpu::Translate(r->base, 1 << 20);
     Gpu::Execute(nullptr, 0);
@@ -303,7 +310,9 @@ static std::vector<uint8_t> ReadMirror(const void *a, size_t n) {
   }
 ```
 
-`MoreThanTheRingInOneSubmission` is the one that proves Part 1. Comment out step 2 of `RingAlloc` and run it: with luck it fails with wrong bytes, without luck it passes anyway. That's exactly why the step can't be left to luck.
+**Why the first `memset` of the whole region?** A committed page nobody has touched has no memory yet. Its first access, *even a read*, makes the kernel give it a zero-filled page, and write watch reports that page as written. Without the `memset`, the first `Execute`'s `memcpy` is the first read of blocks 3–15: write watch records them, and the second `Execute` uploads 14 blocks instead of 1. That's harmless in Wolfhound (each untouched block is uploaded one extra time, as zeros), but it breaks the test's "just the one block".
+
+`MoreThanTheRingInOneSubmission` is the one that proves Part 1. It uploads 320 MiB in one submission, so it also fills the ring exactly, which is step 4's case: without step 4 it hangs. Comment out step 2 of `RingAlloc` and run it: with luck it fails with wrong bytes, without luck it passes anyway. That's exactly why the step can't be left to luck.
 
 ---
 
