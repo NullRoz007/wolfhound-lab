@@ -258,7 +258,7 @@ Call it after `PrintProtections()`. **Expect:**
 - [ ] the probe shows `.text` read-only, `.rdata` read-only, and `.data` writable and not executable;
 - [ ] with the debugger's access-violation break turned back on, the program reaches the end of `Resolve`.
 
-Next: the crash reporter (`REVIEW.md`), then `Start()`.
+Next: [the crash reporter, then `Start()`](LAB_CRASH_START.md).
 
 ---
 

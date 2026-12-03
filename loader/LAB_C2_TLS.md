@@ -346,7 +346,7 @@ The three cases cover the encoding's corners: a plain register, one that needs R
 1. Remove the `/GA` probe from Exercise 0.1, if you left it in. It doesn't matter for correctness, but keep Wolfhound.exe's TLS small and boring.
 2. Run. You should see `TLS: slot N, M loads patched`, where N ≠ 0 and M matches your count from Exercise 1.1.
    - If **N is 0**, Wolfhound.exe has no static TLS of its own, so the copy got slot 0. Nothing needs patching (the `if (tlsIndex != 0)` skips it), and the title's hard-coded reads are already correct.
-3. With `Protect()`, the crash reporter and `Start()` in place (see `REVIEW.md`):
+3. With `Protect()`, the crash reporter and `Start()` in place (see [the crash-reporter lab](LAB_CRASH_START.md)):
    - **Before this lab:** faults at an address right after a `gs:[58h]` load, or deep inside CRT startup.
    - **After it:** the title gets further, ideally to `unimplemented: …`.
 
@@ -362,7 +362,7 @@ The three cases cover the encoding's corners: a plain register, one that needs R
 
 - **Threads that existed before `LoadLibrary`.** Windows gives existing threads a block for a newly loaded DLL's TLS slot too (since Vista). Threads the title creates later are fine as well. Nothing to do.
 - **Pointers in the TLS template.** Windows fills each new thread's block from the **copy's** template. If the template holds an absolute pointer, Windows relocated it for the copy's base, not `mappedBase`. Rare. Suspect it if a thread-local pointer points into `wolfhound_tls.dll`.
-- **TLS callbacks.** The real image's callbacks still have to be run by you (`RunTlsCallbacks` in `REVIEW.md`). They're a separate job from this lab.
+- **TLS callbacks.** The real image's callbacks still have to be run by you (`RunTlsCallbacks`, in [the crash-reporter lab](LAB_CRASH_START.md)). They're a separate job from this lab.
 - **Byte matching.** See Part 1 and Exercise 5.2. If a title ever produces a false positive, the fix is to disassemble `.text` properly (for example with Zydis) and patch only real instruction starts.
 
 ---

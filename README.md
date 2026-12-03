@@ -68,7 +68,6 @@ The title's next blocker once DirectStorage lab 09 is done: it creates its D3D12
 |---|---|
 | [Building a console compatibility layer from scratch](reference/RESEARCH.md) | The overall plan, step by step |
 | [Designing the memory system](reference/MEMORY_ARCHITECTURE.md) | The design the memory labs implement, with measurements; the labs cite its sections (§) |
-| [Review: step 1, the loader](reference/REVIEW.md) | A review of the loader |
 | [How AnyPS5 handles CPU/GPU shared memory](reference/ANYPS5_SHARED_MEMORY.md) | Background reading on another project's approach |
 
 ## E-book
