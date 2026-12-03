@@ -281,6 +281,10 @@ void Wait(uint64_t value) {
   for (Write &w : done) {
     Memory::Region &r = *w.r;
     AcquireSRWLockExclusive(&r.lock);
+    if (r.released) {   // freed since it was written: nothing to copy into
+      ReleaseSRWLockExclusive(&r.lock);
+      continue;
+    }
     for (uint32_t b = w.first; b <= w.last;) {
       auto wanted = [&](uint32_t x) {
         uint8_t s = r.block[x];
@@ -299,6 +303,8 @@ void Wait(uint64_t value) {
   }
 }
 ```
+
+**Released regions:** a write in `g_inflight` can outlive its region. The title may free the memory while the GPU is still writing it. `CopyDown` would then `VirtualProtect` and `memcpy` into freed memory, so `Wait` skips released regions, as `Execute` does (lab 09). The check is under the region's lock, and `Remove` sets `released` under that lock *before* the memory is freed, so either we see the flag or the memory is still there until we unlock.
 
 The design doc says "known to read" could start as *every* range, to be safe. We can start from *none* instead, because the trap makes it safe: a range we don't copy at the fence still comes back correctly at the first touch. `B_READS` only makes it faster. It's learned, block by block, from real touches.
 
