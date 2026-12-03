@@ -29,7 +29,7 @@ Execute(title's lists):
 
 ### Why go through upload memory?
 
-The GPU's copy engine can only read **GPU resources**. Title memory is ordinary process memory, and the GPU can't see it. There *is* a way to wrap existing process memory as a GPU heap (`OpenExistingHeapFromAddress`), but it costs 28 ms per 256 MiB and pins the pages, and NVictory found that title memory's holes make it unusable anyway (§2.2.1). So: CPU `memcpy` into an upload buffer at ~10 GB/s, then a GPU copy over PCIe at ~13 GB/s. NVictory's real figure is about 17 MB of uploads a frame, about 1.3 ms of bus time. That's fine.
+The GPU's copy engine can only read **GPU resources**. Title memory is ordinary process memory, and the GPU can't see it. There *is* a way to wrap existing process memory as a GPU heap (`OpenExistingHeapFromAddress`), but it costs 28 ms per 256 MiB and pins the pages, and title memory's holes make it unusable anyway (§2.2.1). So: CPU `memcpy` into an upload buffer at ~10 GB/s, then a GPU copy over PCIe at ~13 GB/s. On this title the real figure is about 17 MB of uploads a frame, about 1.3 ms of bus time. That's fine.
 
 ---
 

@@ -127,7 +127,7 @@ std::wstring HleHostPath(const wchar_t *path) {
 
 Notes:
 - **`titleDir.assign(dir.begin(), dir.end())`** converts `char` to `wchar_t` one character at a time. That's only correct for plain ASCII, which your path is. A path with accented letters would need `MultiByteToWideChar`.
-- **G: always maps**, even if your PC has a G: drive. The fork only mapped drives the PC lacked, so on a PC with a real G:, the title's reads would have gone to the wrong disk.
+- **G: always maps**, even if your PC has a G: drive. Mapping only the drives the PC lacks would be wrong: on a PC with a real G:, the title's reads would go to the wrong disk.
 - **`GetDriveTypeW` with `DRIVE_NO_ROOT_DIR`** means "no such drive here". It's how other console drive letters are caught.
 - **The `static` local with a lambda** builds the temp folder path once, on first use, thread-safely: the same "magic static" as lab 01's factory.
 
@@ -291,7 +291,7 @@ static HRESULT WINAPI CreateQueue(void *, const QueueDesc *desc, REFIID, void **
 }
 ```
 
-**The staging buffer.** On the console it's the memory where compressed data waits between the SSD and the decompressor, and its size limits how much is in flight at once. You don't need one: each of your requests reads into its own buffer (lab 03). So accept the size and log it. NVictory uses the value to cap how many compressed bytes its workers hold at once, which is one of the refinements lab 07 lists.
+**The staging buffer.** On the console it's the memory where compressed data waits between the SSD and the decompressor, and its size limits how much is in flight at once. You don't need one: each of your requests reads into its own buffer (lab 03). So accept the size and log it. A later refinement can use the value to cap how many compressed bytes the workers hold at once; lab 07 lists it.
 
 **Queues** get their methods in lab 03. For now a queue is just its table and capacity. `new Queue{}` with empty braces zeroes the struct first; then the base is filled in.
 
@@ -346,7 +346,7 @@ The lambda runs once, the first time anyone calls `DStorageGetFactory`. It build
   at title+0x2237178
 ```
 
-DirectStorage's setup is done, and the title now stops at `title+0x2237178`. That's **not** DirectStorage. The call stack has no XCRDAPI calls in it, and it's the next subsystem's start-up, which reads a count that comes back 0. (The fork stopped at exactly this address after its DirectStorage work.) Finding out what that count is belongs to the HLE work after these labs.
+DirectStorage's setup is done, and the title now stops at `title+0x2237178`. That's **not** DirectStorage. The call stack has no XCRDAPI calls in it: it's another subsystem's start-up check. Lab 08 traces it to its cause, and lab 09 fixes it.
 
 The title doesn't open a file or create a queue yet. It will when it gets to loading. From here on, the tests play the title's part.
 

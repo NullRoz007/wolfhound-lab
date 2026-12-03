@@ -20,14 +20,14 @@ Our GPU can't use that address. Its addresses belong to its own address space, h
 
 | Approach | How | Problem |
 |---|---|---|
-| A resource per title buffer | Find "the buffer" around each address; make and track a host copy of it | The title's buffers overlap, nest, and live in memory with holes. NVictory did this; its per-buffer bookkeeping cost ~14 ms a frame (`MEMORY_ARCHITECTURE.md` §4) |
+| A resource per title buffer | Find "the buffer" around each address; make and track a host copy of it | The title's buffers overlap, nest, and live in memory with holes. Tried on this title, the per-buffer bookkeeping cost ~14 ms a frame (`MEMORY_ARCHITECTURE.md` §4) |
 | A committed buffer per region | One VRAM buffer the size of each region | Regions add up to more than your 8 GB of VRAM, and most of their bytes never reach the GPU |
 | **A reserved buffer per region** | One buffer the size of the region, **with VRAM only where used** | — this is the design |
 
 A **reserved** (also "tiled" or "sparse") resource is to a committed one what a reservation is to a commit (lab 01). It has a full range of **GPU addresses** but no memory. You map 64 KiB **tiles** of it to real VRAM one at a time, whenever you like. That gives us the best of both:
 - **address translation is one subtraction:** a region's mirror is laid out byte for byte like the region;
 - **VRAM is spent only on what the GPU touches:** a 4 GB region of which the GPU reads 100 MB costs 100 MB;
-- **holes cost nothing:** an unmapped tile is just unmapped. The "buffer over memory with holes" problem that stopped NVictory's in-place attempts (§2.2.1) can't arise.
+- **holes cost nothing:** an unmapped tile is just unmapped. The "buffer over memory with holes" problem that defeats in-place approaches (§2.2.1) can't arise.
 
 This is how the Xbox 360 emulator Xenia mirrors its shared memory on D3D12 (§2.3).
 
@@ -242,7 +242,7 @@ void DirtyBlocks(Region &r, std::vector<uint32_t> &blocks) {
 
 Why a list *and* a flag? The flag makes `Mark` idempotent: marking twice lists once. The list makes `DirtyBlocks` cost proportional to the marks, not to the region's size. A 1 GiB region has 16,384 blocks, and scanning them every submission to find three marks would undo lab 06's savings.
 
-This was the worst bug in the fork's first version: fresh tiles weren't filled, so the GPU read garbage wherever it touched memory the CPU had written before the GPU first looked.
+Forget it, and fresh tiles aren't filled: the GPU reads garbage wherever it touches memory the CPU wrote before the GPU first looked.
 
 ---
 
@@ -305,7 +305,7 @@ static std::vector<Memory::Region *> g_mirrored;
 
 - **`bytes ? bytes : 1`:** a zero-length request still names one address, so it needs the tile under it.
 - **Two-step locking, shared then exclusive:** `Translate` is called for every address the title gives the GPU, thousands per frame, mostly for memory already mapped. A shared lock lets all recording threads through together. Only the rare first use takes the exclusive path.
-- **Why refresh *every* mirrored region, not just the ones translated since the last submission?** That sounds cheaper, and it was the fork's first design. But it has a race. The title records command lists on several threads and submits on another. A list recorded *while* a submission is being prepared can translate a region just after that submission took its list, and be submitted only with the *next* one. If that region isn't translated again in between, it's never refreshed for that list, and CPU writes to it are silently missed. Refreshing all mirrored regions removes the question entirely. It's cheap, because quiet regions get trapped (lab 06), and a trapped region costs nothing to "refresh".
+- **Why refresh *every* mirrored region, not just the ones translated since the last submission?** That sounds cheaper, and it's the obvious first design. But it has a race. The title records command lists on several threads and submits on another. A list recorded *while* a submission is being prepared can translate a region just after that submission took its list, and be submitted only with the *next* one. If that region isn't translated again in between, it's never refreshed for that list, and CPU writes to it are silently missed. Refreshing all mirrored regions removes the question entirely. It's cheap, because quiet regions get trapped (lab 06), and a trapped region costs nothing to "refresh".
 - **Lock order:** `MirrorOf` runs with the region's lock held and then takes `g_mirroredLock`. So anyone who holds `g_mirroredLock` must **not** take a region lock while holding it, or two threads could each hold the lock the other wants. Lab 09 copies the list and releases `g_mirroredLock` before touching any region. **Decide the order of your locks once, and never take them the other way round.**
 
 > **Exercise 4.1:** two threads call `Translate` for the same never-used region at the same time. Walk through it: how many mirrors get created, and how many times is the region put on `g_mirrored`?

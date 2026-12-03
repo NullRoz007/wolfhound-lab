@@ -196,7 +196,7 @@ One thing to watch for: Windows fills the slot from the **copy's** TLS template.
 
 The title is an **exe**, and an exe's TLS index is always 0. Compiled title code therefore reaches its thread-local block with `mov r64, gs:[0x58]` followed by `mov r64, [r64]`. It reads slot 0 directly and never reads `_tls_index`. Writing the copy's index into the image changes nothing for those loads, which still read slot 0: Wolfhound.exe's own TLS block. Only CRT code reads `_tls_index` and adds it to the array pointer.
 
-VIctory solves this in `victory-loader/src/tls.rs`. It rewrites every 9-byte `mov r64, gs:[0x58]` as a 5-byte `call` to a per-register thunk plus a 4-byte `nop`. The thunk returns `&array[index]` instead of `array`, so the `[r64]` that follows reads the right slot. It then sets `_tls_index` to **0**, because the thunk has already added the index, and a CRT read that adds it again would land in the wrong slot.
+The fix: rewrite every 9-byte `mov r64, gs:[0x58]` as a 5-byte `call` to a per-register thunk plus a 4-byte `nop`. The thunk returns `&array[index]` instead of `array`, so the `[r64]` that follows reads the right slot. Then set `_tls_index` to **0**, because the thunk has already added the index, and a CRT read that adds it again would land in the wrong slot.
 
 Here's the same in C++, for `PEMapper`:
 
@@ -233,7 +233,7 @@ static uint8_t *MakeTlsThunks(uint8_t *page, DWORD index) {
 }
 
 // Rewrites each `mov r64, gs:[0x58]` in executable sections as `call thunk[r]; nop4`.
-// A byte match, not a decode. VIctory found it exact on this title (every hit
+// A byte match, not a decode. It is exact on this title (every hit
 // was an instruction start, none missed); decode .text if a title ever disagrees.
 size_t PEMapper::PatchTlsLoads(DWORD index) {
   uint8_t *thunks = MakeTlsThunks(AllocNear(mappedBase, image.sizeOfImage), index);

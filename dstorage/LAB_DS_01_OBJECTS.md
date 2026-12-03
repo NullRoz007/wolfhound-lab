@@ -111,7 +111,7 @@ title+0x...:  mov   rcx, rbx
 title+0x...:  call  qword ptr [rax+40h]
 ```
 
-`rbx` holds the factory, `[rbx]` is its table, `+40h` is slot 8, and `edx` (the first real argument) is 0x2000000 = 32 MiB. That's how the fork and NVictory found every slot these labs use, and how you'll find any new one the title needs later.
+`rbx` holds the factory, `[rbx]` is its table, `+40h` is slot 8, and `edx` (the first real argument) is 0x2000000 = 32 MiB. That's how every slot these labs use was found, and how you'll find any new one the title needs later.
 
 The scaffold in the next part makes this much easier. Instead of finding the call in the disassembly, you'll have the title **tell you** the slot it called, with its first arguments.
 

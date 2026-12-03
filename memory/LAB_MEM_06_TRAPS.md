@@ -190,7 +190,7 @@ void Apply(Region &r, uint32_t first, uint32_t last) {
 
 Why each part:
 - **Runs of equal protection:** one `VirtualProtect` per run, not per block. Lab 01 measured why: one big call is far cheaper per page than many small ones.
-- **`VirtualQuery` splits the run** into committed and reserved pieces, and into separate views (lab 03: a `VirtualQuery` run never crosses an allocation, and every view is one). Without it, the first hole would make the whole `VirtualProtect` fail silently. That was a real bug in the fork's first version.
+- **`VirtualQuery` splits the run** into committed and reserved pieces, and into separate views (lab 03: a `VirtualQuery` run never crosses an allocation, and every view is one). Without it, the first hole would make the whole `VirtualProtect` fail silently. It's an easy bug to write and a hard one to see.
 - **`mi.Protect != protect`** skips pages already right. Most `Apply` calls change one block among many that are already correct.
 - **`std::min(r.size, …)`** handles a last block shorter than 64 KiB.
 

@@ -1,25 +1,25 @@
 # Building a console compatibility layer from scratch
 
-Dec 1, 2026 · @ben
+Dec 1, 2026
 
 ## Overview
 
 A compatibility layer runs a console title's own x86-64 code directly on a PC's CPU. It replaces only what the console's platform provides: the OS APIs, the graphics API and the GPU's shader code. An emulator interprets or recompiles the CPU. A compatibility layer does not, because an Xbox Series and a PC share the instruction set (Zen 2, x86-64) and a Windows-like ABI.
 
-That leaves four jobs, and each is a crate in VIctory:
+That leaves four jobs:
 
-| Piece | Job | VIctory crate |
+| Piece | Job | In these labs |
 | --- | --- | --- |
-| Loader | Map the console PE image into our process, bind its imports, start it | `victory-loader` (+ `victory-pe`) |
-| HLE runtime | Reimplement console-only APIs (memory, threads, files, XGame\*, XUser, XAsync) | `victory-hle` |
-| GPU layer | Map D3D12.X objects and command lists onto host D3D12 | `victory-gpu` |
-| Shader recompiler | Turn RDNA2 (GFX10) machine code into DXIL when a pipeline is created | `victory-shader` |
+| Loader | Map the console PE image into our process, bind its imports, start it | the loader labs |
+| HLE runtime | Reimplement console-only APIs (memory, threads, files, XGame\*, XUser, XAsync) | the memory and DirectStorage labs, so far |
+| GPU layer | Map D3D12.X objects and command lists onto host D3D12 | the GPU labs |
+| Shader recompiler | Turn RDNA2 (GFX10) machine code into DXIL when a pipeline is created | later |
 
 The hard part is not any single piece. It is that console code assumes **one memory shared by CPU and GPU**, and a PC has two (Step 5 and the alternatives section).
 
 This guide builds a barebones layer in the same shape. Each step ends with a milestone you can check, so the layer comes up one stage at a time: process starts, title reaches its main loop, first clear colour on screen, first textured draw.
 
-Code examples are **minimal C++** (Windows SDK, D3D12, `d3dx12.h`) and favour **speed over safety**. They skip error checks, validation and locking wherever a mistake would only crash. Add those back where a bug would corrupt quietly. VIctory itself is Rust, but the calls are the same Win32 and D3D12 ones.
+Code examples are **minimal C++** (Windows SDK, D3D12, `d3dx12.h`) and favour **speed over safety**. They skip error checks, validation and locking wherever a mistake would only crash. Add those back where a bug would corrupt quietly.
 
 One rule runs through it all: **nothing from the game goes in your repository**. That covers bytes, strings, shader dumps, logs and screenshots. Test with synthetic programs you write by hand, and keep captures in a scratch folder outside the repository.
 
@@ -29,7 +29,7 @@ The loader puts the title's executable into our process exactly as Windows would
 
 Why not just call `LoadLibrary`? The console executable is a PE32+ file, but it imports DLLs a PC lacks (`xgameruntime.dll`, `xmem.dll`, `d3d12_xs.dll`). Windows' loader fails on the first one. So you write a small loader of your own.
 
-1. **Parse the PE.** Read the DOS and NT headers, the section table, and the data directories: imports, base relocations, TLS, exceptions (`.pdata`) and the load config. Keep this read-only and pure (VIctory's `victory-pe`), so it can be unit-tested on PE files you build yourself.
+1. **Parse the PE.** Read the DOS and NT headers, the section table, and the data directories: imports, base relocations, TLS, exceptions (`.pdata`) and the load config. Keep this read-only and pure, so it can be unit-tested on PE files you build yourself.
 2. **Reserve and map.** `VirtualAlloc` `SizeOfImage` at the preferred `ImageBase` (console titles usually expect it), then copy each section to its RVA. If the base is taken, apply the base relocations. Set each section's protection from its characteristics only after binding.
 3. **Bind imports.** For each `dll!function`, resolve it in a fixed order, as `docs/architecture.md` describes:
    1. your implementation, which always wins;
@@ -37,10 +37,10 @@ Why not just call `LoadLibrary`? The console executable is a PE32+ file, but it 
    3. an export of a DLL the title ships beside itself, mapped the same way;
    4. a **generated stub** that logs the import's name when called and then traps or returns 0.
 4. **Register exception data.** Call `RtlAddFunctionTable` with the image's `.pdata`. Without it, C++ exceptions and stack unwinding in title code crash the process.
-5. **Set up TLS.** The title reads its static TLS through `gs:[0x58]` at slot 0, the exe's slot. If you load it as a DLL it gets another slot, so either patch those loads (`victory-loader::tls`) or host it as the process's exe. Run its TLS callbacks.
+5. **Set up TLS.** The title reads its static TLS through `gs:[0x58]` at slot 0, the exe's slot. If you load it as a DLL it gets another slot, so either patch those loads or host it as the process's exe. Run its TLS callbacks.
 6. **Start it.** Create the title's main thread at the entry point, with the stack size from the PE header.
 
-The stub generator in step 3 is the most useful tool you will build. Run the title, find the first stub it hits, implement that API, and repeat. A **census** mode lists every import and which of the four routes serves it, without running anything (`victory census --missing`). It turns "what's left" into a number.
+The stub generator in step 3 is the most useful tool you will build. Run the title, find the first stub it hits, implement that API, and repeat. A **census** mode lists every import and which of the four routes serves it, without running anything (DirectStorage lab 08's `wtrace.py imports`). It turns "what's left" into a number.
 
 Also install a crash reporter early. A vectored exception handler should name faults as `module+rva` and unwind the faulting thread. You will read hundreds of these reports.
 
@@ -152,7 +152,7 @@ Three habits save weeks:
 
 - **Refuse by name.** When something is not handled, log exactly what (`"XUserGetGamertag with a modern gamertag size"`) and return an error. Never silently return success with zeroed buffers. Silent zeros turn into crashes ten minutes later, far from the cause.
 - **Match HRESULTs and buffer semantics exactly**, from the public documentation. Titles test `E_GAMEUSER_*` and size-query patterns precisely.
-- **Test without the game.** Build a stand-in "title" of your own (VIctory's `tests/fixtures/hle-probe`) that imports the APIs and checks their answers. Unit tests then run in CI with no game data.
+- **Test without the game.** Build a stand-in "title" of your own that imports the APIs and checks their answers. Unit tests then run in CI with no game data.
 
 The resolver from Step 1: our table first, then allowed host DLLs, then a stub:
 
@@ -199,11 +199,11 @@ D3D12.X, the console's API, is close to desktop D3D12, so most objects map one t
 
 **Objects.** Give each console object your own struct behind the console's vtable layout: device, queue, allocator, command list, heap, resource, fence, root signature, pipeline, query heap, descriptor heap. Each struct holds the host D3D12 object it stands for, or creates it lazily. Get the vtable order exactly right, because the title calls methods by slot.
 
-**Command recording.** The title records commands with code inlined into it, not only by calling methods. It writes PM4-style packets into the list's buffer while a put pointer is below a limit, and calls the method only past that limit. Set every list's limit to zero. Then every command arrives as a method call that you translate to the host list. This is the single most important trick in the layer, and it is why VIctory never parses packets.
+**Command recording.** The title records commands with code inlined into it, not only by calling methods. It writes PM4-style packets into the list's buffer while a put pointer is below a limit, and calls the method only past that limit. Set every list's limit to zero. Then every command arrives as a method call that you translate to the host list. This is the single most important trick in the layer, and it means you never parse packets.
 
-**Descriptors.** Console descriptors are raw 32-byte records the title writes straight into heap memory, often without calling `CreateShaderResourceView`. So host descriptor heaps must be rebuilt from those records. Decode each record into a view description, create the host view, and do it only for slots draws actually use. In VIctory, leaving records to the draws took a frame from 280 ms to about 124.
+**Descriptors.** Console descriptors are raw 32-byte records the title writes straight into heap memory, often without calling `CreateShaderResourceView`. So host descriptor heaps must be rebuilt from those records. Decode each record into a view description, create the host view, and do it only for slots draws actually use. Leaving records to the draws took one measured frame from 280 ms to about 124.
 
-**Resources.** Every title resource lives at a title address (unified memory). A buffer gets a host buffer of the same size, and the same offset means the same byte. A texture lives in title memory in the console's tiled layout, so you detile it (`victory-formats`) into a staging buffer and copy that into a host texture. Step 5 covers when to copy.
+**Resources.** Every title resource lives at a title address (unified memory). A buffer gets a host buffer of the same size, and the same offset means the same byte. A texture lives in title memory in the console's tiled layout, so you detile it into a staging buffer and copy that into a host texture. Step 5 covers when to copy.
 
 **Queues and fences.** In the barebones version, submit each list and wait for it. Fence signals then complete at once, and correctness is easy. Overlap of CPU and GPU comes later.
 
@@ -266,7 +266,7 @@ void sync_slot(ID3D12Device* dev, const uint8_t* record, D3D12_CPU_DESCRIPTOR_HA
 
 Console shaders arrive as finished RDNA2 (GFX10) machine code inside the pipeline description, so they must be recompiled to DXIL when the title creates a pipeline. Milestone: a first textured draw, checked against the same synthetic shader run on WARP.
 
-The pipeline, as `victory-shader` builds it:
+The pipeline:
 
 1. **Decode.** Parse the container and decode GFX10 instructions: SOP\*/VOP\*/SMEM/MUBUF/MIMG/DS/EXP encodings. Use AMD's public RDNA2 ISA manual. Every encoding you do not handle yet is a named refusal, not a crash.
 2. **Build SSA.** One IR instruction per machine instruction. Scalar registers (SGPRs) are uniform values and vector registers (VGPRs) are per lane.
@@ -275,11 +275,11 @@ The pipeline, as `victory-shader` builds it:
 5. **Lower to DXIL.** Emit LLVM bitcode in DXIL's dialect, wrap it in a container, then validate and sign it with `dxil.dll`. Use wave intrinsics for cross-lane operations (`WaveReadLaneFirst`, `WaveActiveBallot`). Use raw buffer access where the shader reads by address.
 6. **Cache.** Key translations by the hash of the input bytes plus a translator version, and keep them in a cache folder outside the repository. Bump the version whenever output changes, as the mouth fix did (`TRANSLATOR_VERSION 4`).
 
-Build a **census** early: `victory translate <dir> --validate` runs every shader it finds and counts what is refused and why. Then pick work by count. Test each lowering with a hand-assembled synthetic program of the same shape (`emit/valu_tests.rs`), run on the GPU and on WARP, never with the title's instruction words.
+Build a **census** early: a mode that translates every shader it finds and counts what is refused and why. Then pick work by count. Test each lowering with a hand-assembled synthetic program of the same shape, run on the GPU and on WARP, never with the title's instruction words.
 
-Later, you will also need a place for state the console reads that DXIL cannot see. VIctory binds extra root SRVs for that, such as a table of view strides and integer kinds (`SLOT_STRIDES`). Plan root-signature room for it from the start.
+Later, you will also need a place for state the console reads that DXIL cannot see. One way is to bind extra root SRVs for it, such as a table of view strides and integer kinds. Plan root-signature room for it from the start.
 
-**Fastest way to a first draw:** emit HLSL text and compile it with DXC, instead of writing DXIL bitcode yourself. Compiles are slower, from milliseconds to hundreds of milliseconds per shader, but the cache hides that after the first run. Move to direct DXIL emission, as VIctory does, once the census is high.
+**Fastest way to a first draw:** emit HLSL text and compile it with DXC, instead of writing DXIL bitcode yourself. Compiles are slower, from milliseconds to hundreds of milliseconds per shader, but the cache hides that after the first run. Move to direct DXIL emission once the census is high.
 
 Two GFX10 VOP2 instructions lowered to HLSL. Registers are untyped bits, so they live as `uint`. This version ignores EXEC, so it is only right while every lane is active:
 
@@ -325,12 +325,12 @@ IDxcBlob* compile(const std::string& hlsl, const wchar_t* profile /* L"ps_6_6" *
 
 On the console, CPU and GPU read and write the same GDDR6 at the same addresses. A pointer the CPU writes into a constant buffer is the GPU's pointer too. On a PC the GPU mostly reads its own VRAM, across a PCIe bus from system RAM. So everything one side writes and the other reads must be **noticed, moved, and ordered**. Milestone: draws that use title-written vertex and constant data render correctly frame after frame.
 
-The barebones scheme, which is what VIctory does today:
+The barebones scheme:
 
-1. **Host copies.** Each title buffer a draw uses gets a persistent host buffer of the same size on first use (`shadow.rs`). A title address inside the buffer is the same offset in its copy.
-2. **Noticing CPU writes.** Reserve the title's GPU memory with `MEM_WRITE_WATCH`, so the kernel keeps a dirty bit per 4 KiB page. `GetWriteWatch` with reset lists and clears the pages written since the last look (`watch.rs`). Physical-page views cannot be write-watched. There, leave each 64 KiB block read-only after a copy, and let a vectored handler note the first write and give write access back.
-3. **Refreshing before a submission.** Before a list runs, copy the dirty pages of every range it reads (vertex, index and constant data, buffer views) into the host copies. Detile changed textures into staging and copy them over (`texture.rs`).
-4. **Noticing GPU writes.** After the submission, ranges shaders may have written must come back to title memory, because the title's CPU may read them (an ocean height map that physics samples, for example). Compare what the card holds with what it held before, and store only the dwords that changed (`land.rs`).
+1. **Host copies.** Each title buffer a draw uses gets a persistent host buffer of the same size on first use. A title address inside the buffer is the same offset in its copy.
+2. **Noticing CPU writes.** Reserve the title's GPU memory with `MEM_WRITE_WATCH`, so the kernel keeps a dirty bit per 4 KiB page. `GetWriteWatch` with reset lists and clears the pages written since the last look. Physical-page views cannot be write-watched. There, leave each 64 KiB block read-only after a copy, and let a vectored handler note the first write and give write access back.
+3. **Refreshing before a submission.** Before a list runs, copy the dirty pages of every range it reads (vertex, index and constant data, buffer views) into the host copies. Detile changed textures into staging and copy them over.
+4. **Noticing GPU writes.** After the submission, ranges shaders may have written must come back to title memory, because the title's CPU may read them (an ocean height map that physics samples, for example). Compare what the card holds with what it held before, and store only the dwords that changed.
 5. **Ordering.** Wait for the submission before the title's next CPU access could see stale data. The simplest correct version waits for every submission.
 
 Point 2 and 3 together: ask the kernel which pages the title wrote, and copy just those into the host copy (mapped, CPU-visible):
@@ -362,16 +362,16 @@ Every large cost is one of four kinds: **noticing** title writes, **noticing** s
 
 A layer like this is only as good as its ability to say exactly what went wrong. Build these tools alongside the features, not after.
 
-| Need | Tool | VIctory switch |
-| --- | --- | --- |
-| What's missing | Import census, shader census | `victory census --missing`, `victory translate --validate` |
-| Unit tests with no game | Stand-in title; hand-assembled shaders run on GPU and WARP | `hle-probe`, `emit/*_tests.rs` |
-| Device removed | DRED, debug layer, GPU-based validation | `VICTORY_D3D12_DRED`, `_DEBUG`, `_GBV` |
-| Wrong or missing draw | Frame capture, render-target dumps, skip one pipeline to bisect | `VICTORY_CAPTURE`, `VICTORY_SKIP_PIPELINES` |
-| Hang | Every thread's stack at set times | `VICTORY_STACKS=20,60` |
-| Repeatable runs | Scripted input at fixed seconds | `VICTORY_KEYS=30:Enter` (diagnostics build only) |
-| Where CPU time goes | Sampling profiler, Chrome-trace timeline of the submission chain, per-lane timers | `VICTORY_PROFILE`, `VICTORY_TIMELINE` |
-| Safe first runs | The software adapter, so a bad command can't reset the display driver | `VICTORY_D3D12_WARP=1` |
+| Need | Tool |
+| --- | --- |
+| What's missing | Import census, shader census |
+| Unit tests with no game | Stand-in title; hand-assembled shaders run on GPU and WARP |
+| Device removed | DRED, debug layer, GPU-based validation |
+| Wrong or missing draw | Frame capture, render-target dumps, skip one pipeline to bisect |
+| Hang | Every thread's stack at set times |
+| Repeatable runs | Scripted input at fixed seconds |
+| Where CPU time goes | Sampling profiler, Chrome-trace timeline of the submission chain, per-lane timers |
+| Safe first runs | The software adapter, so a bad command can't reset the display driver |
 
 The first tool to write is a crash reporter that names faults as `module+rva`:
 
@@ -424,7 +424,7 @@ Ranked by expected speed gain:
 
 ### 1. Title memory as a GPU heap
 
-Make the title's GPU memory a committed section and open it as a D3D12 heap. Shaders then read the title's own bytes. No host copy, no write watch, no landing: the console's model, exactly. NVictory already has the probe and the rules (`inplace.rs`):
+Make the title's GPU memory a committed section and open it as a D3D12 heap. Shaders then read the title's own bytes. No host copy, no write watch, no landing: the console's model, exactly. The rules, found by trying it:
 
 - the section must be `SEC_COMMIT` (xmem uses `SEC_RESERVE` today);
 - buffers need `ALLOW_CROSS_ADAPTER`;
@@ -447,7 +447,7 @@ dev->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_COMMON, nullptr, 
 // title address a  ->  GPU address buf->GetGPUVirtualAddress() + (a - (uintptr_t)title)
 ```
 
-Placement changes caused corruption in NVictory before, so roll this out one buffer class at a time, with a switch, starting with upload memory.
+Placement changes are an easy way to corrupt memory silently, so roll this out one buffer class at a time, with a switch, starting with upload memory.
 
 ### 2. Copy back only what the CPU reads
 
@@ -469,7 +469,7 @@ LONG CALLBACK land_on_touch(EXCEPTION_POINTERS* e) {
 }
 ```
 
-Protection changes cost about 5 µs each and are serialised in the process. Protect whole contiguous ranges in one call, not page by page. Combine with `VICTORY_READ_WATCH`-style data: ranges the title is known to read (the ocean maps) can be landed eagerly, and the rest lazily.
+Protection changes cost about 5 µs each and are serialised in the process. Protect whole contiguous ranges in one call, not page by page. Combine with a record of what the title reads: ranges the title is known to read (the ocean maps) can be landed eagerly, and the rest lazily.
 
 ### 3. Let the copy engine move the bytes
 
@@ -488,7 +488,7 @@ The copy reads title memory when it runs, not when you record it. A later title 
 
 ### 4. ReBAR: write straight into VRAM
 
-Put host copies in a `D3D12_HEAP_TYPE_GPU_UPLOAD` heap: VRAM the CPU can map, thanks to resizable BAR. The refresh `memcpy` then writes across the bus once, and the GPU reads at VRAM speed. NVictory has this for windows outside buffers (`VICTORY_WINDOWS_BAR_MB`). In one captured frame, card time fell from 29 to 26 ms. **Never read that memory on the CPU**: it is uncached and very slow, so keep a RAM-side snapshot for compares.
+Put host copies in a `D3D12_HEAP_TYPE_GPU_UPLOAD` heap: VRAM the CPU can map, thanks to resizable BAR. The refresh `memcpy` then writes across the bus once, and the GPU reads at VRAM speed. Done for part of title memory, it took card time in one captured frame from 29 to 26 ms. **Never read that memory on the CPU**: it is uncached and very slow, so keep a RAM-side snapshot for compares.
 
 ```cpp
 D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_GPU_UPLOAD};   // Agility SDK 1.613+, ReBAR on
@@ -538,7 +538,7 @@ bool changed(const uint8_t* block, uint64_t& last) {
 
 ### 8. Detile on the GPU, changed pages only
 
-Today a change re-detiles the whole texture on the CPU (`texture.rs`'s shortcut). Upload only the changed 64 KiB pages in their tiled form, or read them in place with option 1. Then let a compute shader scatter them into the host texture: one thread group per page, each looking up its tile's position.
+Today a change re-detiles the whole texture on the CPU (the barebones shortcut). Upload only the changed 64 KiB pages in their tiled form, or read them in place with option 1. Then let a compute shader scatter them into the host texture: one thread group per page, each looking up its tile's position.
 
 ```cpp
 list->SetComputeRootShaderResourceView(0, tiledPagesGpu);       // changed pages, as uploaded
@@ -549,7 +549,7 @@ list->Dispatch(changedPages, 1, 1);
 
 ### 9. Per-submission fences, wait only on conflict
 
-The barebones layer waits for every submission. Instead, give each submission a fence value and let the CPU run ahead. Block only when the title touches a page that a submission still in flight will write, which is option 2's fault handler. NVictory's `VICTORY_LATE_WAIT` stages go part of the way.
+The barebones layer waits for every submission. Instead, give each submission a fence value and let the CPU run ahead. Block only when the title touches a page that a submission still in flight will write, which is option 2's fault handler.
 
 ### 10. Unified-memory hardware
 
@@ -561,20 +561,20 @@ dev->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &a, sizeof a);
 bool zeroCopy = a.UMA && a.CacheCoherentUMA;
 ```
 
-## Recommended path for NVictory
+## Recommended path
 
-With speed first, start where the most CPU work disappears for the least code. Put each step behind its own switch and keep the old path as the fallback. Measure each with an equal-length A/B on the opening cutscene, watching the lane timers it should shrink.
+With speed first, start where the most CPU work disappears for the least code. Put each step behind its own switch and keep the old path as the fallback. Measure each with an equal-length A/B run of the same scene, watching the timers it should shrink.
 
-1. **Upload memory in place (options 6 + 1).** `allocate_upload` memory is CPU-written, read about once and already in its own arenas (`upload.rs`), so it is the safest first zero-copy target. Watch: refreshes and write-watch ms per frame.
-2. **Lazy landing (option 2).** It removes most of the landing jobs (22 ms spikes in run 281) and the dword compares. Start with the ranges `VICTORY_READ_WATCH` shows the title never reads. Watch: landing ms and the `land` threads' busy time.
-3. **Copy-engine refresh for the remaining buffers (option 3).** No placement change, and it lifts the CPU `memcpy` off the submit thread. Watch: preparing ms per frame, currently about 50.
-4. **Refresh ahead and hash instead of guard (options 5 + 7).** They target the long stalls the timeline shows, and guard waits plus protections, about 10–13 ms per frame together. Watch: guard lock waits, protections, heaps wait.
-5. **GPU detiling by changed page (option 8)**, once texture refreshes rank among the top costs again.
+1. **Upload memory in place (options 6 + 1).** Upload memory is CPU-written, read about once and lives in its own arenas, so it is the safest first zero-copy target. Watch: refreshes and write-watch ms per frame.
+2. **Lazy landing (option 2).** It removes most of the copy-back work and the dword compares. Start with the ranges the title is known never to read. Watch: copy-back ms per frame.
+3. **Copy-engine refresh for the remaining buffers (option 3).** No placement change, and it lifts the CPU `memcpy` off the submit thread. Watch: the time spent preparing each submission.
+4. **Refresh ahead and hash instead of guard (options 5 + 7).** They target long stalls before submissions, guard waits and protection changes. Watch: guard lock waits and protections per frame.
+5. **GPU detiling by changed page (option 8)**, once texture refreshes rank among the top costs.
 
-Not worth it on this PC: option 10 needs different hardware. Option 4 is already available for windows, and widening it to all host copies only helps once the copies themselves, not noticing them, are the bottleneck.
+Not worth it on a PC with a discrete GPU: option 10 needs different hardware. Option 4 only helps once the copies themselves, not noticing them, are the bottleneck.
 
 Open questions to answer with a run before building:
 
 - How many bytes a frame do submissions read from upload memory? That sizes option 1's bus traffic.
 - What share of landed bytes does the title's CPU ever read? That sizes option 2's gain.
-- Is this board PCIe 3.0 or 4.0? That halves or doubles every bus cost above.
+- Is the board PCIe 3.0 or 4.0? That halves or doubles every bus cost above.

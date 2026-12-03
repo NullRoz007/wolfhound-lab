@@ -1,4 +1,4 @@
-# How AnyPS5 handles CPU/GPU shared memory, and what NVictory can take from it
+# How AnyPS5 handles CPU/GPU shared memory, and what Wolfhound can take from it
 
 *Investigated 2026-12-01.*
 
@@ -12,25 +12,25 @@
 
 I didn't read all of the roughly 33,000 lines of implementation, and I didn't build or run AnyPS5. The figures quoted below are AnyPS5's own, measured on their hardware.
 
-**Licence:** AnyPS5 is **GPL-2.0**. Take ideas, not code: nothing below should be copied into NVictory.
+**Licence:** AnyPS5 is **GPL-2.0**. Take ideas, not code: nothing below should be copied into Wolfhound.
 
 ---
 
 ## 1. Summary
 
-AnyPS5 has the same problem as NVictory: console code assumes one memory for the CPU and GPU, and a PC has two. Its answer isn't one trick but a layered design. The core rule is **never move or compare bytes without first asking a cheap tracker whether anything could have changed**, with the tracker's answers remembered between hardware ordering points.
+AnyPS5 has the same problem as any console compatibility layer: console code assumes one memory for the CPU and GPU, and a PC has two. Its answer isn't one trick but a layered design. The core rule is **never move or compare bytes without first asking a cheap tracker whether anything could have changed**, with the tracker's answers remembered between hardware ordering points.
 
-The parts, in the order they matter for NVictory:
+The parts, in the order they matter for Wolfhound:
 
 1. **Write tracking in 64 KiB blocks, stamped with generations.** A CPU write found by the OS write watch stamps its block with a new generation number. A snapshot is then current while `UnchangedSince(range, generation)` holds, which is a check over block stamps with no `GetWriteWatch` call.
-2. **The collect memo ("collect epochs").** Within one epoch, between two hardware ordering points, each range is walked by the write watch **at most once**. Later askers in the same epoch get the remembered answer. This targets the cost NVictory measured directly: the same 90 MB range asked six times a frame.
+2. **The collect memo ("collect epochs").** Within one epoch, between two hardware ordering points, each range is walked by the write watch **at most once**. Later askers in the same epoch get the remembered answer. This targets a cost measured on this title with a per-buffer design: the same 90 MB range asked six times a frame.
 3. **Proofs.** A resource proven current keeps the proof until something global breaks proofs: a CPU write, a write-back or a recorded GPU write. That skips per-draw revalidation entirely.
-4. **GPU results stay on the GPU until someone reads them.** Storage-image results are written back to guest memory only when the driver reads the range (a flush hook on every read path), at a label or idle point, or on the title's first touch of the pages (read traps). NVictory's run 296 found 82% of landed pages untouched for 2 s, which is the waste this avoids.
+4. **GPU results stay on the GPU until someone reads them.** Storage-image results are written back to guest memory only when the driver reads the range (a flush hook on every read path), at a label or idle point, or on the title's first touch of the pages (read traps). On this title, 82% of copied-back pages stayed untouched for 2 s, which is the waste this avoids.
 5. **Diff-based write-back.** Only bytes the GPU changed are stored, compared in 256-byte blocks. A variant keeps any CPU store made meanwhile.
 6. **Host imports, with exceptions.** `VK_EXT_external_memory_host` lets the GPU read guest memory in place. AnyPS5 measured that **NVIDIA's Windows driver reads such memory far slower** than its own buffers, so on NVIDIA it copies vertex and index data after all. The exceptions are small ranges, or ranges read only a few times.
 7. **Mirrors and device-local staging** for memory that can't be imported, or that the GPU writes heavily: persistent GPU copies refreshed per 64 KiB block that differs.
 
-Points 1–5 don't move graphics data between RAM and VRAM. They change **when** and **how often** NVictory checks and copies, so they fit the current rule against placement changes. Point 6 is a placement change and would need your go-ahead first. AnyPS5's own measurements suggest it would *lose* on an RTX 3060 for most draw data anyway.
+Points 1–5 don't move graphics data between RAM and VRAM. They change **when** and **how often** a layer checks and copies. Point 6 is a placement change. AnyPS5's own measurements suggest it would *lose* on an RTX 3060 for most draw data anyway.
 
 ---
 
@@ -73,11 +73,11 @@ How it works:
 
 The **driver's own stores** are tracked too, through `MarkWritten`, `StoreOwnBytes` and `MarkPossiblyWritten`. They stamp blocks so they're never invisible, but they're kept apart from CPU stores (`UnchangedSinceCollected`, `CpuWroteSince`). The question "did the *title* write this?" has its own answer that the driver's housekeeping doesn't pollute.
 
-For NVictory, that is the 14% of landed pages that only `victory_safe_copy_at` and `victory_safe_merge_at` touched. In AnyPS5 those writes would be driver stores and wouldn't count as title activity.
+On this title, that was the 14% of copied-back pages that only the layer's own copy helpers touched. In AnyPS5 those writes would be driver stores and wouldn't count as title activity.
 
 ### 3.2 The collect memo (collect epochs)
 
-This is the part most directly aimed at NVictory's measured `GetWriteWatch` cost. From `GuestMemory.hpp`:
+This is the part most directly aimed at the `GetWriteWatch` cost measured on this title. From `GuestMemory.hpp`:
 
 > Collect epoch: within one epoch a range already collected is not walked again, CollectWrites returns the current generation instead. A guest write landing between two collects of the same epoch is seen by the next epoch, which is the ordering real hardware gives a CPU write made while a submission runs.
 
@@ -167,13 +167,13 @@ They record a known cost: several draws per frame that write one large buffer mo
 
 Some shaders reach memory through pointers. For those, AnyPS5 builds a **BDA page table** mapping guest addresses to device addresses. Building it per draw repeated the same work (about 1,200 ranges, an import lookup per range, a sort, a merge and an upload), so it is cached per device. The cache is a pure function of the registry generation, the import epoch and the device, and is reused while none of them changes.
 
-The NVictory counterpart is rebuilding descriptor-heap state that hasn't changed.
+The D3D12 counterpart is rebuilding descriptor-heap state that hasn't changed.
 
 ---
 
 ## 5. Getting GPU results back to the CPU
 
-This is the counterpart of NVictory's **landing**.
+This is the counterpart of copying GPU writes back to title memory ("landing").
 
 ### 5.1 Results stay on the GPU until something reads them
 
@@ -206,51 +206,36 @@ GPU labels and stores into memory the device can't import make the queue worker 
 
 ---
 
-## 6. Mapping to NVictory's measured costs
+## 6. Mapping to costs measured on this title
 
-These are the NVictory measurements from this session's runs on an RTX 3060 and Ryzen 5 3600, in the opening cutscene:
+These were measured running the title's opening cutscene with a per-buffer design, on an RTX 3060 and a Ryzen 5 3600:
 
-| NVictory cost (per frame or share) | Where measured | What AnyPS5 does instead | Placement change? |
-|---|---|---|---|
-| Write watch about 7–9 ms; `GetWriteWatch` 7.1% of the submit thread | runs 288, 297–300 | **Collect memo** (§3.2): each range walked once per ordering point; generations answer later askers | No |
-| One 90 MB range asked 6 times a frame, never written: 0.94 ms | ask analysis | the same, **collect memo**: 5 of the 6 walks disappear | No |
-| About 338 refused kernel askings per frame: 1.15 ms | ask analysis | One arena known to the tracker, so ranges outside it are rejected by an address test, never asked | No |
-| Refreshes about 14.5 ms; `Batch::flush` refreshes 10.8%, `Batch::update` 6.9%, `refresh_textures` 5.4% | runs 288, 297–300 | **Block generations** (§3.1) instead of per-resource checks; **proofs** (§3.3) so a resource proven current isn't checked again until `ProofSerial` moves; **subscriptions** (§3.4) for many resources over the same blocks | No |
-| Landing: 82% of landed pages untouched for 2 s, 1.8% touched by the title | run 296 (`VICTORY_LAND_READS`) | **Results stay on the GPU** until a driver read, a label or idle point, or a read trap (§5.1) | No (when results move, not where they live), but it can affect the picture |
-| 14% of landed pages touched only by `victory_safe_copy_at` / `victory_safe_merge_at` | run 296 | Driver reads go through one interface with a flush hook and `Unsynced` variants; driver stores are stamped apart from CPU stores (§3.1) | No |
-| Heap-sync round wait 7.7%, about 2–5 ms | runs 288, 297–300 | **Address-space and table caches** keyed by generations (§4.4), rebuilt only when the registry changes | No |
-| Protections about 5 ms | runs 297–300 | Write watching instead of protection faults wherever possible; protection only for read traps on pending results | No |
-| Bytes copied each frame | general | Host imports (§4.1), mirrors (§4.2), device-local staging (§4.3) | **Yes** |
+| Cost (per frame or share) | What AnyPS5 does instead | Placement change? |
+|---|---|---|
+| Write watch about 7–9 ms; `GetWriteWatch` 7.1% of the submit thread | **Collect memo** (§3.2): each range walked once per ordering point; generations answer later askers | No |
+| One 90 MB range asked 6 times a frame, never written: 0.94 ms | the same, **collect memo**: 5 of the 6 walks disappear | No |
+| About 338 refused kernel askings per frame: 1.15 ms | One arena known to the tracker, so ranges outside it are rejected by an address test, never asked | No |
+| Refreshes about 14.5 ms | **Block generations** (§3.1) instead of per-resource checks; **proofs** (§3.3) so a resource proven current isn't checked again until `ProofSerial` moves; **subscriptions** (§3.4) for many resources over the same blocks | No |
+| Copy-back: 82% of copied-back pages untouched for 2 s, 1.8% touched by the title | **Results stay on the GPU** until a driver read, a label or idle point, or a read trap (§5.1) | No (when results move, not where they live), but it can affect the picture |
+| 14% of copied-back pages touched only by the layer's own copy helpers | Driver reads go through one interface with a flush hook and `Unsynced` variants; driver stores are stamped apart from CPU stores (§3.1) | No |
+| Descriptor-heap sync about 2–5 ms | **Address-space and table caches** keyed by generations (§4.4), rebuilt only when the registry changes | No |
+| Protections about 5 ms | Write watching instead of protection faults wherever possible; protection only for read traps on pending results | No |
+| Bytes copied each frame | Host imports (§4.1), mirrors (§4.2), device-local staging (§4.3) | **Yes** |
 
-### What NVictory already has
+### What the memory labs already do
 
-Checked against `crates/victory-gpu/src/watch.rs` after the first draft of this document.
+- **64 KiB blocks with per-block state** (memory lab 04), and one `GetWriteWatch` walk per region per submission (lab 05): the core of §3.1–3.2.
+- **Quiet regions trapped read-only** instead of walked again (lab 06), so a region nobody writes costs nothing per submission.
+- **GPU results kept on the GPU** (lab 10): GPU writes are recorded explicitly, and copied down only when the title touches the pages (a no-access trap) or waits on a fence for them. That's §5.1's design.
+- **The layer's own touches kept apart from the title's** (`Memory::Touch` in lab 10, `PageBytes` in lab 11): §3.1's driver stores.
 
-NVictory already has the core of §3.1–3.2:
-- **`ask_once`, on by default since run 81,** asks the kernel once per submission for every range that submission's lists refresh. That asking then stands until `ask_once_end`.
-- **The journal** records, per page, the number of the asking that last found it written. That's the same thing as AnyPS5's block generations, at a different granularity.
-- **The ordering argument is the same as AnyPS5's:** a CPU write made while a submission is prepared is seen by the next submission.
+### What's left to take
 
-So steps 1 and 2 below are mostly **done already**, and AnyPS5 would also walk the 90 MB range once per submission. What NVictory doesn't have:
-- **Lazy collection.** AnyPS5 walks a range only when something asks about it in that epoch. NVictory asks ahead for every range the submission will refresh.
-- **Results kept on the GPU until read** (§5.1).
-- **Our own touches separated from title writes** (§3.1).
-
-### Recommended order of work
-
-Each step is new code at a measured cost. None of them trials an existing `VICTORY_*` switch.
-
-1. **A collect memo for the write watch.** Record, per 64 KiB block, the epoch of its last complete `GetWriteWatch` walk. Bump the epoch at NVictory's ordering points: submission start, a CPU-satisfied wait, a drain. Answer repeat askers in the same epoch from block stamps.
-   - *Expected:* most of the 7–9 ms write-watch time and the 0.94 ms repeated range.
-   - *Risk:* low, as long as epochs bump at every point where the console orders CPU writes. Keep an uncached path for "did the CPU write this while a GPU result was pending?".
-2. **Generation-based validation for refreshes.** Give each cached resource the generation it was built at, and replace its per-resource re-check with a block-stamp test. Add a global proof serial, bumped by any CPU write, write-back or recorded GPU write, so unchanged resources skip even that test.
-   - *Expected:* a large part of the roughly 14.5 ms of refreshes.
+1. **A collect memo for the write watch.** Record, per 64 KiB block, the epoch of its last complete `GetWriteWatch` walk. Bump the epoch at the layer's ordering points: submission start, a CPU-satisfied wait, a drain. Answer repeat askers in the same epoch from block stamps.
+   - *Risk:* low, as long as epochs bump at every point where the console orders CPU writes.
+2. **Generation-based validation for cached GPU state.** Give each cached object (a detiled texture, a descriptor) the generation it was built at, and replace its re-check with a block-stamp test. Add a global proof serial, bumped by any CPU write, write-back or recorded GPU write, so unchanged objects skip even that test.
    - *Risk:* low to medium. A missed bump shows up as stale textures, so build it with a verify mode that runs the full check next to the fast one, like AnyPS5's `APS5_VERIFY_*` switches.
-3. **Count NVictory's own touches as driver stores.** Route `victory_safe_copy_at` and `victory_safe_merge_at` through a path that is aware of pending GPU results and doesn't trigger or count as landing.
-   - *Expected:* removes the 14% of landed pages only our own code touched, from the landing decision.
-4. **Lazy landing at labels, with read traps for the title.** This is the AnyPS5 design for the 82% of untouched pages. I rejected it earlier as too risky. AnyPS5 shows the safer shape: results still become visible at the console's ordering points (labels and idle points), and traps only make them visible *earlier* if the title touches them sooner.
-   - It can affect the picture, so it needs your confirmation before it becomes the default.
-5. **Not now: host imports.** They move data's placement, which you've ruled out. On NVIDIA, AnyPS5's own numbers show in-place reads losing badly for draw inputs, at 164 ms against 45 ms. If you ever revisit it, the parts worth taking are their rule: import only small or rarely-read ranges, copy the rest. Expect the settle-read workaround for `MEM_WRITE_WATCH` marks.
+3. **Not now: host imports.** They change where data lives. On NVIDIA, AnyPS5's own numbers show in-place reads losing badly for draw inputs, at 164 ms against 45 ms. If you ever revisit it, the part worth taking is their rule: import only small or rarely-read ranges, copy the rest. Expect the settle-read workaround for `MEM_WRITE_WATCH` marks.
 
 ---
 
@@ -258,5 +243,5 @@ Each step is new code at a measured cost. None of them trials an existing `VICTO
 
 - AnyPS5 is young. Public trackers disagree on how many titles run, and its README calls it experimental. The design is detailed and heavily instrumented, but I found no frame-rate figures for its memory paths beyond the ones quoted in §4.1.
 - The NVIDIA findings are for one driver version (617.42) and one GPU (an RTX 5070 Ti). AnyPS5 marks other drivers as unverified.
-- AnyPS5 runs on Vulkan; NVictory runs on D3D12. The tracking and timing ideas (§3, §5) are API-independent. The import details (§4.1) are Vulkan-specific, and their D3D12 counterpart (`OpenExistingHeapFromAddress`) is officially documented for diagnostic heaps, so its performance and limits on NVIDIA would have to be measured.
-- GPL-2.0: ideas only. NVictory code should be written from this description, not from AnyPS5's source.
+- AnyPS5 runs on Vulkan; Wolfhound runs on D3D12. The tracking and timing ideas (§3, §5) are API-independent. The import details (§4.1) are Vulkan-specific, and their D3D12 counterpart (`OpenExistingHeapFromAddress`) is officially documented for diagnostic heaps, so its performance and limits on NVIDIA would have to be measured.
+- GPL-2.0: ideas only. Wolfhound code should be written from this description, not from AnyPS5's source.

@@ -38,7 +38,7 @@ You could write an inflater; it's a classic exercise. But speed matters here, si
 
 ### Vendoring it
 
-"Vendoring" means copying a library's source into your project rather than installing it. The fork already did it. Copy from `Wolfhound-Mirror\third_party\libdeflate` into a new `third_party\libdeflate` folder at the top of your repository, next to `Wolfhound.sln`:
+"Vendoring" means copying a library's source into your project rather than installing it. Download a release of libdeflate's source (`github.com/ebiggers/libdeflate`; these labs used 1.27) and copy these into a new `third_party\libdeflate` folder at the top of your repository, next to `Wolfhound.sln`:
 - `libdeflate.h`: the public header, the only one you include;
 - `common_defs.h`: shared definitions the library's sources use;
 - `COPYING`: the licence. Keep it with the code. The MIT licence asks that its text travel with copies.
@@ -94,7 +94,7 @@ static bool Inflate(const uint8_t *in, size_t inBytes, uint8_t *out, size_t room
 ```
 
 - **One decompressor per thread.** A `libdeflate_decompressor` holds working tables while it decodes, so two threads can't share one at the same time. Allocating one per request would work but costs about 10 KB of allocation each time. `thread_local` gives each thread its own, made on first use and kept.
-- **`written` (libdeflate calls it `actual_out_nbytes_ret`)** turns on "the output may be shorter than `room`". Without it, libdeflate insists on filling `room` exactly. The console doesn't require that, and NVictory found the title's streams fill their destinations exactly anyway. Accepting short streams costs nothing.
+- **`written` (libdeflate calls it `actual_out_nbytes_ret`)** turns on "the output may be shorter than `room`". Without it, libdeflate insists on filling `room` exactly. The console doesn't require that, and the title's streams fill their destinations exactly anyway. Accepting short streams costs nothing.
 - **Failure** is `LIBDEFLATE_BAD_DATA` (a corrupt stream or a wrong checksum) or `LIBDEFLATE_INSUFFICIENT_SPACE` (the data inflates past `room`). Both mean the title's data or request is wrong: report `INVALID_DATA`.
 
 ---
@@ -148,7 +148,7 @@ The shape is now three steps: **get the source bytes, decode them, put them**. E
 
 Bits 1–4 of `options` name a **BC format** (BC1 to BC7). They're the block-compressed texture formats GPUs read directly. **BCPack** is the console's extra compression on top: it re-encodes BC blocks so they compress far better, and the console's hardware undoes it on the way in. When both `ZLIB` and a BC format are set, the order is zlib first, then BCPack, with `intermediateSize` the size between the two.
 
-Unpacking BCPack is a substantial project of its own. NVictory has a decoder (`crates/victory-formats/src/bcpack.rs`, about 1,500 lines with its tables). These labs refuse it, with `E_NOTIMPL` and a log line naming the request. If the title's textures turn out to need it, the log will show it.
+Unpacking BCPack is a substantial project of its own. A decoder is about 1,500 lines with its tables. These labs refuse it, with `E_NOTIMPL` and a log line naming the request. If the title's textures turn out to need it, the log will show it.
 
 ---
 

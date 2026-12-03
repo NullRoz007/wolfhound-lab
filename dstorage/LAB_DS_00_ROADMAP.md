@@ -2,7 +2,7 @@
 
 These labs implement the console's **DirectStorage**, the API the title loads its game data through, in Wolfhound. You'll build it in eight steps, from "what is a COM object" up to a pool of worker threads that reads, decompresses and writes data into the title's memory, with a disk cache in front of the source files.
 
-Every piece of code here was built and tested against Wolfhound as it stands after **all twelve memory labs**, with its namespaces (`HLE::XMem`, `PE`, ...). The finished implementation passes all 22 tests in these labs alongside the memory labs' tests, and on the title it does exactly what the labs say it will.
+Every piece of code here was built and tested against Wolfhound as it stands after **all twelve memory labs**, with its namespaces (`HLE::XMem`, `PE`, ...). The finished implementation passes all 28 tests in these labs alongside the memory labs' tests, and on the title it does exactly what the labs say it will.
 
 ---
 
@@ -24,7 +24,7 @@ Here's what happened, step by step:
 3. 0 is `S_OK`, "success". But the function was supposed to hand back a **factory object** through its second argument, and the stub never wrote one.
 4. The title checked what it got, found nothing usable, and stopped itself with an `int3` breakpoint (exception `0x80000003`). Titles do this deliberately when something "can't happen" happens.
 
-So DirectStorage is the title's next blocker. Once these labs are done, the title gets past DirectStorage's setup and stops somewhere else (at `title+0x2237178`, in another subsystem).
+So DirectStorage is the title's next blocker. Once labs 01–07 are done, the title gets past DirectStorage's setup and stops in another subsystem's start-up check, at `title+0x2237178`. Lab 08 teaches you to trace a stop like that one, and lab 09 fixes it. The title then opens its packages through your DirectStorage, and stops when it creates its D3D12 device, where the GPU labs begin.
 
 ---
 
@@ -71,13 +71,15 @@ Your job is the other side of each call.
 | 04 | [zlib with libdeflate](LAB_DS_04_ZLIB.md) | Compressed requests | ½–1 day |
 | 05 | [Physical page destinations](LAB_DS_05_PAGES.md) | Writing into pages by number, through your own view of each | about 1 day |
 | 06 | [Workers and completion order](LAB_DS_06_WORKERS.md) | Requests run in parallel on a thread pool, statuses still in order; full queues; `Close` | 1–1½ days |
-| 07 | [The hot cache](LAB_DS_07_HOT_CACHE.md) | A verified copy of read blocks on a fast drive; wrap-up | 1–1½ days |
+| 07 | [The hot cache](LAB_DS_07_HOT_CACHE.md) | A verified copy of read blocks on a fast drive | 1–1½ days |
+| 08 | [Tracing a stop](LAB_DS_08_TRACING.md) | Disassembly, a debugger and an import census: find why the title stopped | about 1 day |
+| 09 | [The title's own file calls](LAB_DS_09_TITLE_FILES.md) | Every path-taking import translates `G:` and `T:` paths | ½ day |
 
-Plan on about a week.
+Plan on about a week and a half.
 
 ### What you can check on the title, and what only tests can check
 
-The title calls `DStorageGetFactory` and the factory's staging-buffer method, then stops in another subsystem before it opens a single file. So:
+Until lab 09, the title calls `DStorageGetFactory` and the factory's staging-buffer method, then stops in another subsystem before it opens a single file. After lab 09 it opens every package file, then stops before reading any. So:
 - **Labs 01 and 02** change what the title does, and you'll see it in the log.
 - **Labs 03 to 07** are proved by tests that play the title's part: they open files, build requests and poll statuses exactly as the title does. The title's real reads start once Wolfhound gets it further (its loading screens). When that happens, your implementation will already be tested.
 
@@ -109,7 +111,7 @@ Nobody publishes the console's `XCRDAPI.dll` interface. Everything here was work
 - **structure layouts** from how the title fills them in;
 - **behaviour** from running the title against an implementation and watching what it needs.
 
-Two earlier implementations did that work: the Wolfhound fork (`Wolfhound-Mirror`, `src/HLE/DStorage.cpp` and `src/DStorage/HotCache.cpp`) and NVictory (`crates/victory-hle/src/modules/dstorage.rs`). These labs port the fork's code onto your Wolfhound and take a few rules from NVictory where the fork cut corners. Each such rule is pointed out where it appears.
+These labs give you the results. Lab 08 teaches the method, so that you can find the next ones yourself.
 
 ---
 

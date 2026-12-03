@@ -14,7 +14,7 @@
 
 ---
 
-## Part 0: The problem, and NVictory's lesson
+## Part 0: The problem, and the lesson
 
 After lab 09, bytes flow **up**: CPU memory → mirror. But the GPU also **writes**: it renders into a target, a compute shader fills a buffer, a copy moves data. Those writes land in the **mirror**. Title RAM still holds the old bytes. Three things can now go wrong:
 
@@ -22,13 +22,13 @@ After lab 09, bytes flow **up**: CPU memory → mirror. But the GPU also **write
 2. **An upload overwrites the GPU's result.** If the CPU ever wrote that block, write watch reports it, and the next `Execute` copies the **old** CPU bytes over the GPU's new ones in the mirror.
 3. **Our own code reads stale data.** Anything we do with title bytes on the CPU (lab 11's DirectStorage, a future texture detiler) sees the old values.
 
-NVictory hit a version of (2) and (3): characters rendered with **black faces**. The most likely cause was textures over GPU-written memory never being told they'd changed (§2.2.5). The lesson in the design: **every GPU write must be recorded explicitly.** No later mechanism can infer it. Write watch only sees the CPU, and the GPU writes VRAM, which Windows knows nothing about.
+A layer that gets (2) and (3) wrong shows it plainly: characters rendered with **black faces**. The most likely cause was textures over GPU-written memory never being told they'd changed (§2.2.5). The lesson in the design: **every GPU write must be recorded explicitly.** No later mechanism can infer it. Write watch only sees the CPU, and the GPU writes VRAM, which Windows knows nothing about.
 
 ### Copy back always, or only when needed?
 
 | Strategy | Cost | Evidence |
 |---|---|---|
-| Copy every GPU write back after every submission | Huge: render targets are written every frame, and the bus is ~13 GB/s | NVictory measured: **98%** of copied-back pages were never read by the title (82% untouched 2 s later, 14% touched only by NVictory itself) |
+| Copy every GPU write back after every submission | Huge: render targets are written every frame, and the bus is ~13 GB/s | Measured on this title: **98%** of copied-back pages were never read by the title (82% untouched 2 s later, 14% touched only by the layer itself) |
 | **Copy back only when the CPU looks** | A fault (~2 µs) the first time the CPU touches a written range | 1.8% of written pages were ever touched by the title |
 
 We do the second. The tool is lab 06's trap, with **no access** instead of read-only: after the GPU writes a range, the CPU can neither read nor write it without faulting, and the fault is our cue to bring the bytes back.

@@ -108,7 +108,7 @@ It's `VirtualAlloc` plus one extra argument, `attributes`, slotted in before `pr
 | `protect` | `PAGE_*` in the low 9 bits (`0x1FF`) | `0x200` uncached, `0x400` write-combined for the CPU; `0x800` and up: GPU access |
 | `attributes` | — | bit 2: the address must be below 4 GiB; bits 12–14: an address-width field |
 
-**Where these meanings come from:** they're not in any public header. They were worked out by the VIctory/NVictory projects, from the title's calls and from what the title does with the results. Treat them as **working knowledge**. They're right for every call this title makes, and the code logs anything it doesn't recognise, so a surprise shows up in the log instead of as a crash.
+**Where these meanings come from:** they're not in any public header. They were worked out from the title's calls and from what the title does with the results. Treat them as **working knowledge**. They're right for every call this title makes, and the code logs anything it doesn't recognise, so a surprise shows up in the log instead of as a crash.
 
 ### Why each matters
 

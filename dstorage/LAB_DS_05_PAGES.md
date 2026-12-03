@@ -68,7 +68,7 @@ Memory lab 03 starts handing out page numbers at `0x100000` ("0 means none"). If
 static uint64_t nextPage;   // starts at 0: wrong
 ```
 
-then your first page is number 0. But in the title's page lists, and in its page tables, **0 means "nothing here"**: an address never mapped, a list entry not filled in yet. NVictory relies on that to notice a list the title hasn't finished writing. `XMemMapPhysicalPagesScatter` already treats 0 as "unmap". If 0 is also a real page, a missing entry would silently write into your first page, which belongs to someone else. Start where lab 03 does:
+then your first page is number 0. But in the title's page lists, and in its page tables, **0 means "nothing here"**: an address never mapped, a list entry not filled in yet. That's also how you can tell a list the title hasn't finished writing. `XMemMapPhysicalPagesScatter` already treats 0 as "unmap". If 0 is also a real page, a missing entry would silently write into your first page, which belongs to someone else. Start where lab 03 does:
 
 ```cpp
 static uint64_t nextPage = 0x100000;   // 0 is never a page: it means "none"
@@ -156,11 +156,11 @@ Finally, remove the "not yet" line from `Run`:
 
 Nothing else in `Run` changes. A zlib request into pages inflates into `out`, then `Put` scatters it, which is why lab 04 inflated into a buffer.
 
-### What NVictory learned about page lists
+### Two things to know about page lists
 
 Two of the title's habits, which you may meet once it's loading:
-- **A list can change while a request runs**, if the title remaps the destination at the same moment. NVictory re-reads the list after writing, and writes again to any new pages. By the title's protocol that shouldn't happen, and it's rare.
-- **A list entry can be 0 for a moment** when the title hasn't finished filling it. NVictory waits up to 1.5 s for it to fill. With page 0 now meaning "none", your log will show these as "a destination page that doesn't exist", and you'll know where to look.
+- **A list can change while a request runs**, if the title remaps the destination at the same moment. A careful implementation re-reads the list after writing, and writes again to any new pages. By the title's protocol that shouldn't happen, and it's rare.
+- **A list entry can be 0 for a moment** when the title hasn't finished filling it. A careful implementation waits for it to fill, up to 1.5 s. With page 0 now meaning "none", your log will show these as "a destination page that doesn't exist", and you'll know where to look.
 
 Neither is in these labs. Add them if the log shows a need.
 

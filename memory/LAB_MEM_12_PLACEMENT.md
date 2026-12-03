@@ -352,7 +352,7 @@ Add `waitMicros` in `WaitFence`, timing the blocking part with `std::chrono::ste
 | `watch calls` | about (untrapped mirrored regions) × submissions | many more: someone is scanning per buffer |
 | `watch MB` scanned | falls over the first seconds as regions trap | stays high: `kTrapAfter` too high, or regions written constantly |
 | `trap +/-` | a burst at start, then few | `-` every second: regions trap and wake; raise `kTrapAfter` |
-| `up MB` | tracks the title's real CPU writes (NVictory: ~17 MB a frame) | far more: something is re-uploading unchanged blocks |
+| `up MB` | tracks the title's real CPU writes (about 17 MB a frame on this title) | far more: something is re-uploading unchanged blocks |
 | `gpu wrote` vs `down` | `down` a small fraction | `down` close to `gpu wrote`: the CPU really reads it all, or copy-down runs are too long |
 | `traps gpu` | low | high: raise `kDownRun`, or the fence copy isn't catching `B_READS` blocks |
 | `pool` | tens a second | thousands: a pool block written every frame |
@@ -482,7 +482,7 @@ None of this does anything until the title's GPU work flows through it. When you
 - `Execute` instead of `ExecuteCommandLists`;
 - `Wait` whenever the title waits on a fence or label.
 
-Miss a `Translate` and the GPU reads a region that's never refreshed. Miss a `Wrote` and the CPU reads stale bytes: NVictory's black faces again.
+Miss a `Translate` and the GPU reads a region that's never refreshed. Miss a `Wrote` and the CPU reads stale bytes: lab 10's black faces again.
 
 ### Known limits, written down
 

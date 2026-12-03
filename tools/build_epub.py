@@ -35,6 +35,7 @@ PARTS = [
         "LAB_CRASH_START.md", "LAB_STEP2_HLE.md")]),
     ("Memory system", sorted((ROOT / "memory").glob("LAB_MEM_*.md"))),
     ("DirectStorage", sorted((ROOT / "dstorage").glob("LAB_DS_*.md"))),
+    ("GPU layer", sorted((ROOT / "gpu").glob("LAB_GPU_*.md"))),
     ("Reference", [ROOT / "reference" / n for n in (
         "RESEARCH.md", "MEMORY_ARCHITECTURE.md", "REVIEW.md", "ANYPS5_SHARED_MEMORY.md")]),
 ]

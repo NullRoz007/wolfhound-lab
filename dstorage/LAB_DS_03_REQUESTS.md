@@ -81,7 +81,7 @@ Submit()                    everything above starts
 
 Three rules govern it.
 
-**Rule 1: nothing starts before `Submit`.** Enqueued requests wait. This isn't just politeness. The title often fills in parts of a request *after* enqueueing it: for page destinations (lab 05), it writes the page numbers into the list during its own submit step, just before calling yours. NVictory once started requests early, when a queue was half full, and about 2,000 requests per load read their page lists before the title had filled them in. Their data landed in whatever pages the lists held from earlier: wrong textures and corrupted models, with no error anywhere.
+**Rule 1: nothing starts before `Submit`.** Enqueued requests wait. This isn't just politeness. The title often fills in parts of a request *after* enqueueing it: for page destinations (lab 05), it writes the page numbers into the list during its own submit step, just before calling yours. Start requests early, when a queue is half full, and about 2,000 requests per load read their page lists before the title has filled them in. Their data lands in whatever pages the lists held from earlier: wrong textures and corrupted models, with no error anywhere.
 
 **Rule 2: a status entry completes once every request enqueued before it has finished.** Not just the ones since the previous status: *every* earlier one. So statuses complete in order. `A[1]` can't complete before `A[0]`.
 
@@ -159,7 +159,7 @@ static void Advance(Queue *q) {
 
 Read the loop carefully, because its **order** is the point. Each time round, it first writes every status that's now satisfied, and only then takes **one** more finished result. That keeps each failure attached to the right status.
 
-Here's what goes wrong if you take all the finished results first and write the statuses after. The fork's version did exactly that. Take `r0` (ok), `S(A,0)` (before = 1), `r1` (fails), `S(A,1)` (before = 2), with both requests already finished:
+Here's what goes wrong if you take all the finished results first and write the statuses after. It's an easy mistake to make. Take `r0` (ok), `S(A,0)` (before = 1), `r1` (fails), `S(A,1)` (before = 2), with both requests already finished:
 - **Results first:** pop `r0` (ok), pop `r1` (fail → `firstError`), and `done` = 2. Now write statuses: `A[0]` gets... the failure. But `A[0]` only covers `r0`, which succeeded.
 - **Interleaved, as above:** `done` = 0, nothing to write; pop `r0`, `done` = 1; write `A[0]` = `S_OK`; pop `r1` (fail), `done` = 2; write `A[1]` = the failure. Correct.
 

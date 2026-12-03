@@ -234,7 +234,7 @@ static void WINAPI EnqueueStatus(Queue *q, StatusArray *a, uint32_t index) {
 
 Picture a queue of capacity 4 (room for 3) where the title enqueues a 4th request before submitting. Nothing is running, because nothing was submitted. So nothing will ever finish, so no room will ever appear, and `EnqueueRequest` waits forever with the title's thread inside it. The title can't reach its `Submit`. That's a deadlock with one thread.
 
-When the queue is full **and nothing is in flight** (`enqueued == done`) but entries are waiting, the only way forward is to submit them yourself. It bends lab 03's Rule 1 (nothing starts before the title's submit), which is why it logs. With this title it shouldn't happen: NVictory saw batches of up to 4,095 requests in queues of 4,159. If the line ever appears, look at the queue's capacity in its `CreateQueue` log line.
+When the queue is full **and nothing is in flight** (`enqueued == done`) but entries are waiting, the only way forward is to submit them yourself. It bends lab 03's Rule 1 (nothing starts before the title's submit), which is why it logs. With this title it shouldn't happen: its batches run to at most 4,095 requests, in queues of 4,159. If the line ever appears, look at the queue's capacity in its `CreateQueue` log line.
 
 `std::max<size_t>(capacity, 2)` guards against a capacity of 0 or 1, where "keep one free" would leave no room at all.
 

@@ -119,8 +119,8 @@ The design rests on three measured numbers. Measure them yourself:
 
 The reference PC measured **5.4 ns per clean page**, about **80 ns per dirty page**, and **1.24 µs per call**. What they mean:
 
-- **A clean scan isn't free.** 256 MiB of untouched memory costs ~350 µs to scan. NVictory's logs showed a 90 MB range scanned five times a frame with nothing written: 0.67 ms a frame wasted. Lab 06 fixes this with traps: regions clean for a long time stop being scanned.
-- **Per-call overhead dominates small queries.** Scanning sixteen 64 KiB pieces separately costs sixteen times 1.24 µs; one query over the whole range costs one. NVictory measured "pieces" as 4.6× slower. Hence the rule: **one call per region, never per buffer**.
+- **A clean scan isn't free.** 256 MiB of untouched memory costs ~350 µs to scan. Measured on this title: a 90 MB range scanned five times a frame with nothing written: 0.67 ms a frame wasted. Lab 06 fixes this with traps: regions clean for a long time stop being scanned.
+- **Per-call overhead dominates small queries.** Scanning sixteen 64 KiB pieces separately costs sixteen times 1.24 µs; one query over the whole range costs one. Measured, "pieces" were 4.6× slower. Hence the rule: **one call per region, never per buffer**.
 - **Dirty pages are cheap enough.** Even 10,000 written pages are under 1 ms to find.
 
 > **Exercise 2.1:** a region of 512 MiB has 100 dirty pages. Estimate the cost of one scan. Now split it into 512 scans of 1 MiB each: estimate again.
@@ -160,7 +160,7 @@ void DirtyBlocks(Region &r, std::vector<uint32_t> &blocks) {
 
 The details that matter:
 - **`thread_local`:** a 1 GiB region needs a 262,144-entry array, 2 MiB. Allocating that on every call would cost more than the scan. One buffer per thread, reused, costs nothing after the first call, and threads can scan different regions at once without sharing it.
-- **Failure means "nothing found".** If `GetWriteWatch` fails (it shouldn't, for a watched region), `n` isn't trustworthy. Set it to 0 rather than reading garbage addresses. An earlier version of the fork didn't, and an unwatched region produced thousands of bogus block numbers.
+- **Failure means "nothing found".** If `GetWriteWatch` fails (it shouldn't, for a watched region), `n` isn't trustworthy. Set it to 0 rather than reading garbage addresses. Skip this, and an unwatched region produces thousands of bogus block numbers.
 - **Deduplication is one comparison.** Pages come sorted, so all pages of one block are adjacent, and comparing with the previous block number is enough. No set, no sort.
 - **The caller holds the region's lock.** Two threads scanning one region at once would each get half the dirty pages; one would copy them, and the other would think the region was clean. Holding `r.lock` exclusively makes the scan-and-copy one step.
 

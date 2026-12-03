@@ -1,8 +1,8 @@
 # Wolfhound labs
 
-Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, and the console's DirectStorage, which the title loads its data through. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
+Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, the console's DirectStorage, which the title loads its data through, and the GPU layer, which turns the console's D3D12.X into the PC's D3D12. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
 
-Work through the sections in order: loader, then memory, then DirectStorage.
+Work through the sections in order: loader, memory, DirectStorage, then GPU.
 
 ## 1. Loader
 
@@ -50,6 +50,17 @@ The title's next blocker once memory labs 01–06 are done. Start with the [road
 | 05 | [Physical page destinations](dstorage/LAB_DS_05_PAGES.md) | about a day |
 | 06 | [Workers and completion order](dstorage/LAB_DS_06_WORKERS.md) | 1–1½ days |
 | 07 | [The hot cache](dstorage/LAB_DS_07_HOT_CACHE.md) | 1–1½ days |
+| 08 | [Tracing a stop](dstorage/LAB_DS_08_TRACING.md) | about a day |
+| 09 | [The title's own file calls](dstorage/LAB_DS_09_TITLE_FILES.md) | ½ day |
+
+## 4. GPU layer
+
+The title's next blocker once DirectStorage lab 09 is done: it creates its D3D12 device. Start with the [roadmap](gpu/LAB_GPU_00_ROADMAP.md).
+
+| # | Lab | Time |
+|---|---|---|
+| 00 | [Roadmap and glossary](gpu/LAB_GPU_00_ROADMAP.md) | — |
+| 01 | [The device](gpu/LAB_GPU_01_DEVICE.md) | 1–1½ days |
 
 ## Reference
 

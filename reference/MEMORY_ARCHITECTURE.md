@@ -2,9 +2,9 @@
 
 *2 December 2026.*
 
-**Purpose:** a design proposal for Wolfhound's memory system, before any of it is written. It builds on `..\..esearch\RESEARCH.md` step 5 and its "Alternatives" section, and on `..\..esearch\ANYPS5_SHARED_MEMORY.md`. Its evidence comes from three places:
-- **Benchmarks on your PC:** an RTX 3060 8 GB and a Ryzen 5 3600 on Windows 11. They're standalone programs, at `A:\Game\victory-scratch\research\archbench\`.
-- **What NVictory measured and learned** running the same title.
+**Purpose:** a design proposal for Wolfhound's memory system, before any of it is written. It builds on `RESEARCH.md` step 5 and its "Alternatives" section, and on `ANYPS5_SHARED_MEMORY.md`. Its evidence comes from three places:
+- **Benchmarks on your PC:** an RTX 3060 8 GB and a Ryzen 5 3600 on Windows 11. They're small standalone programs.
+- **What was measured and learned** running the same title with a per-buffer design.
 - **How other emulators and compatibility layers solve the same problem.**
 
 Code is minimal C++ in the style of `RESEARCH.md`: it favours speed over safety and isn't meant to be copied in verbatim.
@@ -15,7 +15,7 @@ Code is minimal C++ in the style of `RESEARCH.md`: it favours speed over safety 
 
 Wolfhound maps the title, binds imports, patches TLS and starts it. It has typed stubs for every `xmem.dll` and `d3d12_xs.dll` import, but no memory system and no GPU layer yet.
 
-That's an advantage. VIctory and NVictory grew their memory systems around per-buffer copies. Most of NVictory's frame time now goes to tracking and refreshing those copies, not to moving bytes. Wolfhound can choose a model where that bookkeeping never exists. This document proposes one.
+That's an advantage. The obvious design keeps a copy per title buffer, and on this title most of its frame time goes to tracking and refreshing those copies, not to moving bytes. Wolfhound can choose a model where that bookkeeping never exists. This document proposes one.
 
 The three questions every byte the title shares must answer:
 
@@ -31,7 +31,7 @@ The three questions every byte the title shares must answer:
 
 | What | Measured | What it means for Wolfhound |
 |---|---|---|
-| PCIe, each way (GPU copies) | **13.1 GB/s** (PCIe 3.0 x16 class) | 17 MB/frame of uploads, NVictory's real figure, is **1.3 ms**. The bus isn't the problem. |
+| PCIe, each way (GPU copies) | **13.1 GB/s** (PCIe 3.0 x16 class) | 17 MB/frame of uploads, the title's real figure, is **1.3 ms**. The bus isn't the problem. |
 | Many small GPU copies (4,096 × 64 KiB) | No per-copy penalty | Copying only dirty 64 KiB blocks is fine. |
 | GPU reading system RAM in place, working set ≤ 2 MiB | 1.1–1.2× VRAM speed | The GPU's L2 (3 MiB) caches it. Small hot data can stay in RAM. |
 | … working set ≥ 8–32 MiB | **12–18× slower than VRAM** | Big or re-read data must live in VRAM. |
@@ -46,19 +46,19 @@ The three questions every byte the title shares must answer:
 | `OpenExistingHeapFromAddress` | 28 ms per 256 MiB, and pins the pages | Never per frame. And see §2.2 on why it rarely fits. |
 | `UMA` / `CacheCoherentUMA` | 0 / 0 | No zero-copy path on this card. Keep one for APUs (§5.7). |
 
-### 2.2 Learned from NVictory, on the same title
+### 2.2 Learned from a per-buffer design, on the same title
 
 1. **Title buffers sit over memory with holes.** These are page-pool views the title hasn't fully mapped, or private memory committed piecemeal. A D3D12 buffer over memory opened in place needs it committed end to end, so **none of 1,690 title buffers could be opened in place** (runs 313–315). Tile-mapping into such a heap removes the device. *So: don't build Wolfhound around opening title memory in place.*
-2. **Most GPU-written memory is never read by the CPU.** Of the pages NVictory copied back after GPU writes ("landed"):
+2. **Most GPU-written memory is never read by the CPU.** Of the pages a per-buffer design copied back after GPU writes ("landed"):
    - 82% were untouched 2 s later;
-   - 14% were touched only by NVictory itself;
+   - 14% were touched only by the layer itself;
    - **1.8% were touched by the title** (run 296).
 
    *So: don't copy GPU results back by default.*
-3. **Copying back lazily gained nothing measurable in NVictory** (runs 318–321), because NVictory's copy-back was already off the critical path. In a fresh design it's still the right default, because it removes work rather than reordering it.
+3. **Copying back lazily gained nothing measurable there**, because its copy-back was already off the critical path. In a fresh design it's still the right default, because it removes work rather than reordering it.
 4. **Rescanning clean ranges is where write watch time goes.** In run 338's log, a 90 MB range was asked about 4.9 times a frame and found **0** written pages, costing 0.67 ms. 135 queries a frame cost 1.35 ms in total. *So: watch per region with a "clean for a while → protect instead" fallback (§5.3).*
-5. **GPU writes into memory shared in place are invisible to write watch.** NVictory's earlier in-place attempt rendered characters' faces black, most likely because textures over GPU-written memory were never told to refresh. *So: every GPU write must be recorded explicitly as a write by us (§5.4).*
-6. **The title's own page mapping is on the critical path.** `XMemMapPhysicalPages` waited up to 91 ms behind NVictory's own background mapping thread, until that thread was made to give way (+5%, commit `5f06d0f`). *So: never let a background thread hold the mapping lock in long stretches.*
+5. **GPU writes into memory shared in place are invisible to write watch.** An in-place attempt rendered characters' faces black, most likely because textures over GPU-written memory were never told to refresh. *So: every GPU write must be recorded explicitly as a write by us (§5.4).*
+6. **The title's own page mapping is on the critical path.** `XMemMapPhysicalPages` waited up to 91 ms behind the layer's own background mapping thread, until that thread was made to give way (+5%). *So: never let a background thread hold the mapping lock in long stretches.*
 7. **The title sets thread affinities sensibly for the PC** (mostly `0xfff` and `0xff`). Ignoring them changed nothing (runs 335–338).
 
 ### 2.3 How others do it
@@ -109,7 +109,7 @@ On a CacheCoherentUMA adapter: title memory *is* GPU memory; skip all of it.
 
 | Option | Verdict for Wolfhound | Evidence |
 |---|---|---|
-| A copy per title buffer (VIctory/NVictory) | **No**: bookkeeping per buffer dominates (NVictory: about 14.5 ms/frame refreshes, 7–9 ms write watch) | NVictory frame lines, runs 297–338 |
+| A copy per title buffer | **No**: bookkeeping per buffer dominates (about 14.5 ms/frame refreshes, 7–9 ms write watch) | frame timings on this title |
 | GPU reads title RAM in place | **No as the main path**: title buffers have holes; big data 18× slower | §2.1, §2.2.1 |
 | Small hot ranges in place | **Yes, as a special case** (constants ≤ about 2 MiB working set) | L2 measurements, §2.1 |
 | Sparse mirror (Xenia-style) | **Yes**: one GPU address range per region, holes are free, copies only for dirty blocks | Xenia's `d3d12_tiled_shared_memory`; D3D12 reserved buffers |
@@ -171,7 +171,7 @@ void *p = VirtualAlloc(address, size, (type & (MEM_COMMIT | MEM_RESERVE)) | MEM_
 
 ### 5.2 The GPU mirror: one sparse buffer per region
 
-For each `Shared` or `GpuOnly` region, create one **reserved** buffer of the region's size. Map 64 KiB VRAM tiles into it only where the GPU actually uses memory. The title's GPU address `A` becomes `mirror.gpuBase + (A - region.base)`. Holes in the title's mapping are simply unmapped tiles, so the "buffer over holes" problem NVictory hit can't arise.
+For each `Shared` or `GpuOnly` region, create one **reserved** buffer of the region's size. Map 64 KiB VRAM tiles into it only where the GPU actually uses memory. The title's GPU address `A` becomes `mirror.gpuBase + (A - region.base)`. Holes in the title's mapping are simply unmapped tiles, so the "buffer over holes" problem can't arise.
 
 ```cpp
 ID3D12Resource *MakeMirror(ID3D12Device *dev, size_t size) {
@@ -199,7 +199,7 @@ void MapTiles(ID3D12CommandQueue *q, ID3D12Resource *mirror, ID3D12Heap *pool,
 ```
 
 Notes:
-- **Tiles come from heaps D3D12 allocated in VRAM** (`CreateHeap`, `D3D12_HEAP_TYPE_DEFAULT`). Never use a heap opened over title memory: NVictory's probe found that tiling into one removes the device.
+- **Tiles come from heaps D3D12 allocated in VRAM** (`CreateHeap`, `D3D12_HEAP_TYPE_DEFAULT`). Never use a heap opened over title memory: tiling into one removes the device.
 - **A reserved buffer can be many GB.** D3D12 reserves virtual address space, not memory. One mirror per title region keeps the address math to one subtraction.
 - **Descriptors (CBVs, SRVs, UAVs, root descriptors) point into the mirror** at the translated address. That's what your GPU layer's address translation does in one place.
 - **`UpdateTileMappings` is a queue operation.** Batch new tiles per submission, before the lists that need them.
@@ -225,7 +225,7 @@ void DirtyBlocks(Region &r, std::vector<uint32_t> &blocks) {
 
 The measured costs set three rules:
 1. **One `GetWriteWatch` per region per submission,** never per buffer or per piece. Per-call overhead is 1.24 µs, and 64 KiB pieces measured 4.6× slower than one call.
-2. **Clean regions stop being scanned.** NVictory's costliest query rescanned 90 MB with nothing written, 4.9 times a frame. After a region is clean for N submissions (say 64), protect it read-only and stop calling `GetWriteWatch` on it. The first write faults once (about 2 µs), and the handler puts it back on the watched list:
+2. **Clean regions stop being scanned.** On this title, the costliest query of a per-buffer design rescanned 90 MB with nothing written, 4.9 times a frame. After a region is clean for N submissions (say 64), protect it read-only and stop calling `GetWriteWatch` on it. The first write faults once (about 2 µs), and the handler puts it back on the watched list:
 
 ```cpp
 void Trap(Region &r) {                 // r has been clean for 64 submissions
@@ -245,7 +245,7 @@ LONG OnTrappedWrite(Region &r) {
 }
 ```
 
-3. **Page-pool views can't be write-watched.** Use the same read-only trap there per 64 KiB block, which is what VIctory does. They're mapped by the title's `XMemMapPhysicalPages`, which you implement, so you know exactly when their contents change identity. Remap = everything dirty.
+3. **Page-pool views can't be write-watched.** Use the same read-only trap there per 64 KiB block. They're mapped by the title's `XMemMapPhysicalPages`, which you implement, so you know exactly when their contents change identity. Remap = everything dirty.
 
 ### 5.4 Moving bytes: dirty blocks into the mirror, GPU writes recorded
 
@@ -261,7 +261,7 @@ void Upload(ID3D12GraphicsCommandList *list, Region &r, uint32_t block,
 }
 ```
 
-**Down (GPU → CPU): nothing by default.** Keep a per-region list of *GPU-written ranges* from every UAV binding, copy destination and render target. Record it, but copy nothing back yet. Every GPU write must be recorded; this is NVictory's black-faces lesson. A range the GPU wrote is newer in the mirror than in title RAM, so:
+**Down (GPU → CPU): nothing by default.** Keep a per-region list of *GPU-written ranges* from every UAV binding, copy destination and render target. Record it, but copy nothing back yet. Every GPU write must be recorded; this is the black-faces lesson of §2.2. A range the GPU wrote is newer in the mirror than in title RAM, so:
 - **the next upload must not overwrite it with stale title bytes.** Skip those blocks until they've been copied down;
 - **anything of ours that reads title RAM there** (texture detile, CPU copies) must first fetch it down.
 
@@ -270,7 +270,7 @@ void Upload(ID3D12GraphicsCommandList *list, Region &r, uint32_t block,
 A GPU-written range comes back to title RAM in three cases, the AnyPS5 model:
 
 1. **The title waits for the work and is known to read the range.** Copy it down at the fence or label the title waits on, before telling the title the work is done. "Known to read" starts as *every range* (safe). It becomes *only ranges with a recent CPU touch* once the trap below has data.
-2. **The title touches a page we haven't copied down:** a no-access trap. After the GPU writes a range, protect it `PAGE_NOACCESS`. On the first touch, copy it down (wait for the GPU if it's still running), unprotect, and continue. At about 2 µs per trap and 1.8% of landed pages ever touched (NVictory, run 296), this costs almost nothing.
+2. **The title touches a page we haven't copied down:** a no-access trap. After the GPU writes a range, protect it `PAGE_NOACCESS`. On the first touch, copy it down (wait for the GPU if it's still running), unprotect, and continue. At about 2 µs per trap and 1.8% of landed pages ever touched (measured on this title), this costs almost nothing.
 3. **Our own code needs the bytes:** call the same "copy down" first.
 
 ```cpp
@@ -320,28 +320,28 @@ Check `D3D12_FEATURE_DATA_ARCHITECTURE1` at device creation. If `CacheCoherentUM
 
 ### 5.8 Ordering, kept simple first
 
-Start like `RESEARCH.md` step 5, point 5: **wait for each submission** before the next one is prepared. It's correct, and it makes §5.4 and §5.5 trivial: copy-downs happen right after the wait. NVictory later gained about 2× on GPU waiting by letting submissions overlap ("late wait", runs 28–37). The price was a complex ruleset for when a read must wait for in-flight work. Add that only after the rest is measured. With the mirror, the rule reduces to one check: "does this submission read a range an in-flight submission writes?"
+Start like `RESEARCH.md` step 5, point 5: **wait for each submission** before the next one is prepared. It's correct, and it makes §5.4 and §5.5 trivial: copy-downs happen right after the wait. Letting submissions overlap can gain about 2× on GPU waiting. The price was a complex ruleset for when a read must wait for in-flight work. Add that only after the rest is measured. With the mirror, the rule reduces to one check: "does this submission read a range an in-flight submission writes?"
 
 ---
 
 ## 6. What to measure as you build it
 
-Keep counters from the start. NVictory's progress came from its frame lines, and the same numbers tell you here whether each component pays off:
+Keep counters from the start. Per-frame numbers tell you here whether each component pays off:
 
 | Counter | Why |
 |---|---|
 | `GetWriteWatch` calls per frame, bytes scanned, pages found | §5.3: calls should be about one per region per submission, scanned bytes should fall as regions get trapped |
 | Regions trapped / un-trapped per frame | §5.3: un-traps every frame means the threshold is too low |
-| Bytes uploaded per frame, blocks per frame | §5.4: should track the title's real CPU writes (NVictory: about 17 MB) |
-| GPU-written bytes, bytes copied down, traps taken | §5.5: copy-down should be a small fraction (NVictory: 1.8% touched) |
+| Bytes uploaded per frame, blocks per frame | §5.4: should track the title's real CPU writes (about 17 MB on this title) |
+| GPU-written bytes, bytes copied down, traps taken | §5.5: copy-down should be a small fraction (1.8% touched on this title) |
 | Tiles mapped, `UpdateTileMappings` calls per frame | §5.2: should settle to about 0 after warm-up |
-| Time from present to present, split into CPU prepare / waits / GPU | the frame chain NVictory's timeline tool shows |
+| Time from present to present, split into CPU prepare / waits / GPU | the frame chain a timeline of submissions shows |
 
 ---
 
 ## 7. Risks and open questions
 
-- **Address translation everywhere.** Every GPU address the title gives (root descriptors, descriptors in heaps, indirect arguments, addresses *inside* buffers that shaders follow) must become a mirror address. Most of this lives in your GPU layer (step 3) and shader recompiler (step 4). Addresses stored inside memory that shaders read as pointers are the hard case. If regions are mapped so that `mirror GPU VA − title VA` is one constant per region, shaders need one add per pointer load. NVictory's experience with the title's "address-based" shaders shows this matters.
+- **Address translation everywhere.** Every GPU address the title gives (root descriptors, descriptors in heaps, indirect arguments, addresses *inside* buffers that shaders follow) must become a mirror address. Most of this lives in your GPU layer (step 3) and shader recompiler (step 4). Addresses stored inside memory that shaders read as pointers are the hard case. If regions are mapped so that `mirror GPU VA − title VA` is one constant per region, shaders need one add per pointer load. The title's "address-based" shaders show this matters.
 - **Reserved-resource limits.** Check `D3D12_FEATURE_DATA_D3D12_OPTIONS.TiledResourcesTier` (Tier 2 or above on this card) and the virtual address budget (`D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT`) before reserving very large mirrors.
 - **Textures.** This document covers buffers and raw memory. Textures in title memory are tiled in the console's swizzle and need detiling. The mirror holds the raw bytes, and a detile pass (on the GPU, from the mirror) produces host textures. Track which mirror blocks feed which texture, so only changed blocks re-detile.
 - **NVIDIA's Resizable BAR profiles.** NVIDIA historically enabled BAR per game. The API reports GPU upload heaps as supported here, but check at run time and fall back to §5.4 when it isn't.
@@ -361,7 +361,7 @@ Keep counters from the start. NVictory's progress came from its frame lines, and
 
 ## Sources
 
-Measured: `A:\Game\victory-scratch\research\archbench\` (`bench.cpp`, `bench2.cpp`, `run1.txt`, `run2.txt`). NVictory figures are from its run logs 296–338 and commits `b665551` and `5f06d0f`. The general survey with all external sources is `A:\Game\victory-scratch\research\ARCHITECTURE_ALTERNATIVES.md`. The key external ones:
+The bandwidth and latency figures were measured with small standalone benchmarks on the PC described in §2.1. The key external sources:
 - [Microsoft: D3D12 GPU Upload Heaps](https://microsoft.github.io/DirectX-Specs/d3d/D3D12GPUUploadHeaps.html)
 - [AMD GPUOpen: Using D3D12_HEAP_TYPE_GPU_UPLOAD](https://gpuopen.com/learn/using-d3d12-heap-type-gpu-upload/)
 - [NVIDIA: CPU-visible VRAM uploads](https://developer.nvidia.com/blog/optimizing-dx12-resource-uploads-to-the-gpu-using-cpu-visible-vram)
