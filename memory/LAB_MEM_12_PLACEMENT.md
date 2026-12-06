@@ -412,7 +412,7 @@ Add `waitMicros` in `WaitFence`, timing the blocking part with `std::chrono::ste
   }
 ```
 
-Finishing `WriteOnlyKindsGoToVram` is the last exercise of the series. It uses something from almost every lab. Three things to know before you start:
+Finishing `WriteOnlyKindsGoToVram` is the last big exercise of the series. It uses something from almost every lab. (Lab 13 is a short one after it: it keeps what this lab learns between runs.) Three things to know before you start:
 - **Use attributes `0x1000`** (a 64 TiB limit), not 0. With 0, Part 3's address check refuses the GPU heap on a PC whose driver maps it above 1 TiB, and the test fails with the allocation in RAM.
 - **Free through the HLE `VirtualFree`** (`HleFind("kernel32.dll", "VirtualFree")`), never with `VirtualFree` directly: the third allocation is driver memory, and only Part 3's hook knows to release the resource instead.
 - **Use a size no other test uses** (1 MiB + 64 KiB, say). The learned table lives for the whole test run, and another test's allocations of the same signature would change what's been learned.

@@ -29,6 +29,7 @@
 | 10 | [GPU writes come back when the CPU looks](LAB_MEM_10_GPU_WRITES.md) | Recorded GPU writes, no-access traps, copy-down on touch and at fences | 8–9 |
 | 11 | [Page pools and DirectStorage](LAB_MEM_11_PAGE_POOLS.md) | Mapped views tracked per block; remaps and DirectStorage writes marked | 9 |
 | 12 | [Learned placement, UMA and counters](LAB_MEM_12_PLACEMENT.md) | Probation, BAR VRAM for write-only memory, the coherent-UMA path, the counters line | 10 |
+| 13 | [Remembering what placement learned](LAB_MEM_13_REMEMBERING.md) | The learned table saved per title build, safely, and spot checks that correct a wrong verdict | 10 |
 
 Each lab has:
 - **Part 0, background:** the concepts, explained before any code;

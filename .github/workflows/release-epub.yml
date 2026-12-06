@@ -5,6 +5,9 @@
 # script. Put "[no release]" in the commit message to push without one
 # (typo fixes, say). "Run workflow" on the Actions tab releases by hand.
 #
+# Pushing a tag "milestone-N" makes a release of its own, titled
+# "Milestone N", with the notes in releases/milestone-N.md.
+#
 # The newest book is always at:
 #   https://github.com/NullRoz007/wolfhound-lab/releases/latest/download/wolfhound-labs.epub
 
@@ -13,6 +16,7 @@ name: Release EPUB
 on:
   push:
     branches: [main]
+    tags: ["milestone-*"]   # paths below don't apply to tags
     paths:
       - "memory/**"
       - "loader/**"
@@ -32,7 +36,8 @@ concurrency:
 
 jobs:
   release:
-    if: ${{ !contains(github.event.head_commit.message, '[no release]') }}
+    # A milestone tag always releases, whatever its commit's message says.
+    if: ${{ startsWith(github.ref, 'refs/tags/milestone-') || !contains(github.event.head_commit.message, '[no release]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,9 +58,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           day=$(date -u +%Y-%m-%d)
-          tag="labs-${day}-${GITHUB_SHA::7}"
-          gh release create "$tag" wolfhound-labs.epub \
-            --target "$GITHUB_SHA" \
-            --title "Labs, ${day} (${GITHUB_SHA::7})" \
-            --generate-notes \
-            --latest
+          if [[ "$GITHUB_REF" == refs/tags/milestone-* ]]; then
+            tag="$GITHUB_REF_NAME"
+            gh release create "$tag" wolfhound-labs.epub \
+              --verify-tag \
+              --title "Milestone ${tag#milestone-} (${day}, ${GITHUB_SHA::7})" \
+              --notes-file "releases/${tag}.md" \
+              --latest
+          else
+            tag="labs-${day}-${GITHUB_SHA::7}"
+            gh release create "$tag" wolfhound-labs.epub \
+              --target "$GITHUB_SHA" \
+              --title "Labs, ${day} (${GITHUB_SHA::7})" \
+              --generate-notes \
+              --latest
+          fi

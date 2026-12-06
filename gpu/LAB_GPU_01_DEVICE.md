@@ -26,7 +26,7 @@ The signature is the familiar COM creation shape: an adapter (null: "the GPU"), 
 
 A **probe** is an object that answers every method by logging which one was called, and with what, and then refusing. Give one to the title and run it: the log shows which method the title needs first.
 
-Put this in `src/HLE/D3D12.cpp`, in place of the stub, for **one run**. It's a throw-away experiment. Part 3 replaces it.
+Put this in `src/HLE/D3D12.cpp`, in place of the stub, for **one run**. It's a throw-away experiment: you delete it at the start of Part 5, and Part 6 writes the real `D3D12XboxCreateDevice`.
 
 ```cpp
 #include <array>
@@ -50,14 +50,14 @@ static constexpr auto ProbeTable(std::integer_sequence<int, I...>) {
   return std::array<void *, sizeof...(I)>{(void *)&ProbeSlot<I>...};
 }
 static auto probeVtable = ProbeTable(std::make_integer_sequence<int, 160>{});
-struct Probe { void **vtable; uint8_t room[0x400]; };   // room: titles read fields too
+struct ProbeObject { void **vtable; uint8_t room[0x400]; };   // room: titles read fields too
 
 static HRESULT WINAPI D3D12XboxCreateDevice(void *adapter, const void *parameters, REFIID riid,
                                             void **device) {
   fprintf(stderr, "[probe] D3D12XboxCreateDevice(riid ");
   PrintGuid(riid);
   fprintf(stderr, ")\n");
-  static Probe probe{probeVtable.data(), {}};
+  static ProbeObject probe{probeVtable.data(), {}};
   *device = &probe;
   return S_OK;
 }
@@ -271,6 +271,8 @@ static void *Forward(int slot) {
 `48 8B 49 10` is `mov rcx, [rcx+0x10]`: the `0x10` is `offsetof(Object, host)`, which is why the header's `static_assert` matters. `FF A0` plus a 32-bit offset is `jmp qword ptr [rax + offset]`.
 
 ### Probe: name it, show its arguments, refuse
+
+First delete Part 1's experiment: `ProbeSlot`, `ProbeTable`, `probeVtable`, `ProbeObject` and the probing `D3D12XboxCreateDevice`. Put the stub back until Part 6 replaces it. The probe below logs each slot by name, which Part 1's numbered slots can't.
 
 ```cpp
 static bool Readable(const void *p, size_t bytes) {
@@ -580,7 +582,7 @@ The device is the host device memory lab 07 made (`Gpu::device`), so the GPU lay
 
 ### The export
 
-Replace the stub `D3D12XboxCreateDevice` (and the Part 1 probe):
+Replace the stub `D3D12XboxCreateDevice`:
 
 ```cpp
 // --- the exports ------------------------------------------------------------------

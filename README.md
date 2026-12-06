@@ -35,6 +35,7 @@ Each lab builds on the last. Start with the [roadmap](memory/LAB_MEM_00_ROADMAP.
 | 10 | [GPU writes come back when the CPU looks](memory/LAB_MEM_10_GPU_WRITES.md) | 1½–2 days |
 | 11 | [Page pools and DirectStorage](memory/LAB_MEM_11_PAGE_POOLS.md) | about a day |
 | 12 | [Learned placement, UMA and counters](memory/LAB_MEM_12_PLACEMENT.md) | about a day |
+| 13 | [Remembering what placement learned](memory/LAB_MEM_13_REMEMBERING.md) | about half a day |
 
 ## 3. DirectStorage
 
