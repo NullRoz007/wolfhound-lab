@@ -71,17 +71,31 @@ Your job is the other side of each call.
 | 04 | [zlib with libdeflate](LAB_DS_04_ZLIB.md) | Compressed requests | ½–1 day |
 | 05 | [Physical page destinations](LAB_DS_05_PAGES.md) | Writing into pages by number, through your own view of each | about 1 day |
 | 06 | [Workers and completion order](LAB_DS_06_WORKERS.md) | Requests run in parallel on a thread pool, statuses still in order; full queues; `Close` | 1–1½ days |
-| 07 | [The hot cache](LAB_DS_07_HOT_CACHE.md) | A verified copy of read blocks on a fast drive | 1–1½ days |
+| 07 | [The hot cache](LAB_DS_07_HOT_CACHE.md) (**optional**) | A verified copy of read blocks on a fast drive | 1–1½ days |
 | 08 | [Tracing a stop](LAB_DS_08_TRACING.md) | Disassembly, a debugger and an import census: find why the title stopped | about 1 day |
 | 09 | [The title's own file calls](LAB_DS_09_TITLE_FILES.md) | Every path-taking import translates `G:` and `T:` paths | ½ day |
 
-Plan on about a week and a half.
+Plan on about a week and a half, or a little over a week without the optional lab 07. Nothing later depends on lab 07: skip it, and lab 08 follows lab 06.
 
 ### What you can check on the title, and what only tests can check
 
 Until lab 09, the title calls `DStorageGetFactory` and the factory's staging-buffer method, then stops in another subsystem before it opens a single file. After lab 09 it opens every package file, then stops before reading any. So:
 - **Labs 01 and 02** change what the title does, and you'll see it in the log.
-- **Labs 03 to 07** are proved by tests that play the title's part: they open files, build requests and poll statuses exactly as the title does. The title's real reads start once Wolfhound gets it further (its loading screens). When that happens, your implementation will already be tested.
+- **Labs 03 to 06 (and 07, if you do it)** are proved by tests that play the title's part: they open files, build requests and poll statuses exactly as the title does. The title's real reads start once Wolfhound gets it further (its loading screens). When that happens, your implementation will already be tested.
+
+## What these labs leave out
+
+Each of these is a self-contained piece of work, for when the title's log asks for it:
+
+| Missing | When you'd need it | Where to look |
+|---|---|---|
+| **BCPack** unpacking | requests failing with "BCPack isn't unpacked yet" | lab 04, Part 4 |
+| **Priorities**: high-priority queues served first, by weighted round robin, about 10× per level, counted in bytes | streaming stutters behind bulk loading | lab 06's workers: pick the next request by priority |
+| **A staging limit**: at most 32 MiB of compressed data in flight | memory use spikes during loads | lab 02's `SetStagingBufferSize` value |
+| **Inflating in place** for address destinations, saving a copy | profiling says copies matter | lab 04, Part 3 |
+| **A handle per worker**: Windows serialises reads on one synchronous handle | file reads load slowly with idle workers | lab 02's `OpenFile`: open one handle per worker |
+| **The title's own file calls** (`CreateFileW` and friends) through `HleHostPath` | `[missing]`/failed opens of `G:\` paths outside DirectStorage | labs 08 and 09: the title needs this next |
+| **The hot cache**, if you skipped it | loads are slow because the source files are on a slow drive | lab 07 |
 
 ---
 
@@ -98,7 +112,7 @@ Everything in `src/HLE` lives in `namespace HLE { namespace <Module> {`: `HLE::X
 - `Objects` (lab 01) is `HLE::Objects`;
 - DirectStorage's shapes and code (labs 02–06) are `HLE::DStorage`;
 - `HleSetTitleDir` and `HleHostPath` (lab 02) go in `Hle.h`'s `namespace HLE`;
-- the hot cache (lab 07) lives in `src/DStorage`, outside `HLE`, as `HotCache`, like `Memory` and `Gpu`.
+- the hot cache (optional lab 07) lives in `src/DStorage`, outside `HLE`, as `HotCache`, like `Memory` and `Gpu`.
 
 The tests say `using namespace HLE;`, so they write `DStorage::Request` and `Objects::Table` as before.
 

@@ -6,6 +6,8 @@
 
 **You'll touch:** new `include/DStorage.h`, `src/HLE/DStorage.cpp`, `include/Hle.h`, `src/HLE/Hle.cpp`, `src/Wolfhound.cpp`, `DStorageTests.cpp`.
 
+**Test file:** add `#include "DStorage.h"` to the top of `DStorageTests.cpp` (lab 01's table).
+
 **Before you start:** lab 01 is done: the title logs `[missing] dstorage factory slot 8`.
 
 ---
@@ -291,7 +293,7 @@ static HRESULT WINAPI CreateQueue(void *, const QueueDesc *desc, REFIID, void **
 }
 ```
 
-**The staging buffer.** On the console it's the memory where compressed data waits between the SSD and the decompressor, and its size limits how much is in flight at once. You don't need one: each of your requests reads into its own buffer (lab 03). So accept the size and log it. A later refinement can use the value to cap how many compressed bytes the workers hold at once; lab 07 lists it.
+**The staging buffer.** On the console it's the memory where compressed data waits between the SSD and the decompressor, and its size limits how much is in flight at once. You don't need one: each of your requests reads into its own buffer (lab 03). So accept the size and log it. A later refinement can use the value to cap how many compressed bytes the workers hold at once; the roadmap's "What these labs leave out" lists it.
 
 **Queues** get their methods in lab 03. For now a queue is just its table and capacity. `new Queue{}` with empty braces zeroes the struct first; then the base is filled in.
 

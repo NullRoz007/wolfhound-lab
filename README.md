@@ -49,7 +49,7 @@ The title's next blocker once memory labs 01–06 are done. Start with the [road
 | 04 | [zlib with libdeflate](dstorage/LAB_DS_04_ZLIB.md) | ½–1 day |
 | 05 | [Physical page destinations](dstorage/LAB_DS_05_PAGES.md) | about a day |
 | 06 | [Workers and completion order](dstorage/LAB_DS_06_WORKERS.md) | 1–1½ days |
-| 07 | [The hot cache](dstorage/LAB_DS_07_HOT_CACHE.md) | 1–1½ days |
+| 07 | [The hot cache](dstorage/LAB_DS_07_HOT_CACHE.md) (optional) | 1–1½ days |
 | 08 | [Tracing a stop](dstorage/LAB_DS_08_TRACING.md) | about a day |
 | 09 | [The title's own file calls](dstorage/LAB_DS_09_TITLE_FILES.md) | ½ day |
 

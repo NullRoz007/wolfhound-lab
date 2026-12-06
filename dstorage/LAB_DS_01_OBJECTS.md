@@ -203,7 +203,9 @@ struct SlotInfo {
 extern "C" uint64_t ObjectSlotMissing(const SlotInfo *s, void *self, uint64_t a1, uint64_t a2) {
   fprintf(stderr, "[missing] %s slot %d (this %p, 0x%llx, 0x%llx, ...) -> E_NOTIMPL\n", s->name, s->slot, self,
           (unsigned long long)a1, (unsigned long long)a2);
-  return 0x80004001;   // E_NOTIMPL
+  // the raw value, not E_NOTIMPL: that's a negative 32-bit HRESULT, and
+  // returning it as uint64_t sign-extends it to 0xFFFFFFFF80004001
+  return 0x80004001;
 }
 
 // IUnknown. QueryInterface answers "yes, me" to any interface id: the
@@ -337,19 +339,15 @@ Create `WolfhoundTests/DStorageTests.cpp` and add it to the test project. It sta
 
 ```cpp
 #include "CppUnitTest.h"
-#include "DStorage.h"
 #include "Hle.h"
-#include "HotCache.h"
 #include "Objects.h"
 #include <Windows.h>
 #include <cstdint>
 #include <string>
 #include <vector>
-#include "libdeflate.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 using namespace HLE;
-using DStorage::Request;
 
 namespace WolfhoundTests {
 
@@ -386,7 +384,16 @@ TEST_CLASS(LabDs01Objects) {
 
 `*(void ***)object` reads the object's first 8 bytes, its table pointer; `[slot]` picks the function. It's Part 1's `mov rax, [rcx]` / `call [rax+slot*8]` written in C++.
 
-Three of the includes (`DStorage.h`, `HotCache.h` and `libdeflate.h`) don't exist yet. Leave them out for now and add each when its lab creates it, or keep them and create the files as you go. The test file grows lab by lab. Each later lab gives you the helpers and test class to add.
+The test file grows lab by lab. Each later lab gives you the helpers and test class to add, and four of them also add a line at the top:
+
+| Lab | Adds |
+|---|---|
+| 02 | `#include "DStorage.h"` |
+| 03 | `using DStorage::Request;` (after the `using namespace` lines) |
+| 04 | `#include "libdeflate.h"` |
+| 07 (optional) | `#include "HotCache.h"`, only if you do lab 07 |
+
+Don't add them earlier: each names a file or type that doesn't exist until its lab, and the test project stops compiling.
 
 Run the tests. The first one prints a `[missing] test thing slot 4 (... 0x63 ...)` line: 0x63 is the 99 the test passed.
 

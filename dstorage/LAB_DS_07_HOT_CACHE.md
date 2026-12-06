@@ -1,10 +1,14 @@
 # Lab DS 07: the hot cache
 
+**Optional.** Nothing later depends on this lab: lab 08 starts from lab 06 or from here. Do it if the title's files sit on a slow drive, or for the practice in on-disk formats, hashing and eviction; skip it otherwise.
+
 **Goal:** a **hot cache**: a copy of every block the title reads through DirectStorage, kept on a fast drive, checked on every read, and refilled from the source file whenever a copy is missing or wrong. Then wire it in, and see what the title does now and what's left.
 
 **Time:** one to one and a half days.
 
 **You'll touch:** new `include/HotCache.h` and `src/DStorage/HotCache.cpp` (add them to **both** projects), `src/HLE/DStorage.cpp`, `src/Wolfhound.cpp`, `DStorageTests.cpp`.
+
+**Test file:** add `#include "HotCache.h"` to the top of `DStorageTests.cpp` (lab 01's table).
 
 **Before you start:** lab 06 is done.
 
@@ -672,18 +676,7 @@ hot cache: open, 0 blocks (0 MB)
 
 The same stop as lab 02: the title hasn't reached its loading yet. The cache folder now exists in `%LOCALAPPDATA%\Wolfhound\hot`, empty. The first time the title loads through DirectStorage, the log will show `OpenTitleFile` and `CreateQueue` lines, then every 30 seconds a hot-cache line. On the second run, its "MB from the cache" is the number to watch.
 
-### What these labs leave out
-
-Each of these is a self-contained piece of work, for when the title's log asks for it:
-
-| Missing | When you'd need it | Where to look |
-|---|---|---|
-| **BCPack** unpacking | requests failing with "BCPack isn't unpacked yet" | lab 04, Part 4 |
-| **Priorities**: high-priority queues served first, by weighted round robin, about 10× per level, counted in bytes | streaming stutters behind bulk loading | lab 06's workers: pick the next request by priority |
-| **A staging limit**: at most 32 MiB of compressed data in flight | memory use spikes during loads | lab 02's `SetStagingBufferSize` value |
-| **Inflating in place** for address destinations, saving a copy | profiling says copies matter | lab 04, Part 3 |
-| **A handle per worker**: Windows serialises reads on one synchronous handle | a cold cache loads slowly with idle workers | lab 02's `OpenFile`: open one handle per worker |
-| **The title's own file calls** (`CreateFileW` and friends) through `HleHostPath` | `[missing]`/failed opens of `G:\` paths outside DirectStorage | labs 08 and 09: the title needs this next |
+The [roadmap](LAB_DS_00_ROADMAP.md#what-these-labs-leave-out) lists what these labs leave out, for when the title's log asks for it.
 
 ---
 

@@ -1,12 +1,12 @@
 # Lab DS-08: Tracing a stop
 
-**Goal:** when the title stops itself, find out **why**: which check failed, what it was checking, and which call gave it the wrong answer. You'll learn a method and three tools, practise them on a stand-in program of your own, then use them on the stop the title reaches after lab 07.
+**Goal:** when the title stops itself, find out **why**: which check failed, what it was checking, and which call gave it the wrong answer. You'll learn a method and three tools, practise them on a stand-in program of your own, then use them on the stop the title reaches after lab 06.
 
 **Time:** about one day.
 
 **You'll touch:** nothing in Wolfhound. You'll install a debugger, add a Python script to your tools, and build one small throw-away program.
 
-**Before you start:** DS lab 07 is done, and the title stops at `title+0x2237178`. You've read memory lab 06 (the traps), because they matter in the debugger.
+**Before you start:** DS lab 06 is done (lab 07 is optional), and the title stops at `title+0x2237178`. You've read memory lab 06 (the traps), because they matter in the debugger.
 
 ---
 

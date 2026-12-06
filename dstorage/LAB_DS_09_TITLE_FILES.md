@@ -229,7 +229,7 @@ None of these are in this lab because this title doesn't call them yet. When a `
 
 ## Part 5: Tests
 
-The tests call the functions the way the title does: through the address the **binder** would give it, from `HleFind`. Add this class to `DStorageTests.cpp`, after `LabDs07HotCache`. It uses the file's `TitleFile`, `Pattern` and `TestDir` helpers. `TestDir` also points `HleSetTitleDir` at the test folder, so `G:` means that folder. Add `#include <sys/stat.h>` at the top.
+The tests call the functions the way the title does: through the address the **binder** would give it, from `HleFind`. Add this class to `DStorageTests.cpp`, after `LabDs07HotCache`, or `LabDs06Workers` if you skipped lab 07. It uses the file's `TitleFile`, `Pattern` and `TestDir` helpers. `TestDir` also points `HleSetTitleDir` at the test folder, so `G:` means that folder. Add `#include <sys/stat.h>` at the top.
 
 ```cpp
 // Lab 09: the title's own file calls, through the functions the loader binds.

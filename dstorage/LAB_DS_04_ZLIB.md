@@ -6,6 +6,8 @@
 
 **You'll touch:** new `third_party/libdeflate/` (copied), both project files, `src/HLE/DStorage.cpp`, `DStorageTests.cpp`.
 
+**Test file:** add `#include "libdeflate.h"` to the top of `DStorageTests.cpp` (lab 01's table).
+
 **Before you start:** lab 03 is done.
 
 ---
@@ -140,7 +142,7 @@ static HRESULT Run(const Request &r) {
 
 The shape is now three steps: **get the source bytes, decode them, put them**. Every kind of request is a choice at each step: file or memory, plain or zlib, address or pages.
 
-**Why inflate into `out` and then copy, instead of inflating straight into the destination?** For an address destination you *could* inflate in place, which saves a copy. It would even be safe with trapped title memory: libdeflate writes with ordinary CPU instructions, so a trapped page faults and your handler deals with it, unlike lab 03's `ReadFile`. But lab 05's page destinations aren't one contiguous block of memory, so they'd need the buffer anyway. One path for both is simpler to get right. Once everything works, inflating address destinations in place is an easy speed-up; lab 07 lists it.
+**Why inflate into `out` and then copy, instead of inflating straight into the destination?** For an address destination you *could* inflate in place, which saves a copy. It would even be safe with trapped title memory: libdeflate writes with ordinary CPU instructions, so a trapped page faults and your handler deals with it, unlike lab 03's `ReadFile`. But lab 05's page destinations aren't one contiguous block of memory, so they'd need the buffer anyway. One path for both is simpler to get right. Once everything works, inflating address destinations in place is an easy speed-up; the roadmap's "What these labs leave out" lists it.
 
 ---
 

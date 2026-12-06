@@ -6,6 +6,8 @@
 
 **You'll touch:** `include/DStorage.h`, `src/HLE/DStorage.cpp`, `DStorageTests.cpp`.
 
+**Test file:** add `using DStorage::Request;` to the top of `DStorageTests.cpp` (lab 01's table).
+
 **Before you start:** lab 02 is done.
 
 ---
