@@ -7,7 +7,7 @@ These labs build Wolfhound's **GPU layer**: the console's graphics API, D3D12.X,
 | Loader | Map the title, bind its imports, start it | done: the loader labs |
 | HLE runtime | The console-only APIs: memory, files, DirectStorage, XGame, XUser, XAsync... | partly done: the memory and DirectStorage labs. DS lab 08's census lists what's left |
 | **GPU layer** | D3D12.X objects and command lists, on host D3D12 | **these labs** |
-| Shader recompiler | The console GPU's shader code, translated to DXIL | later: until then, pipelines are refused by name |
+| Shader recompiler | The console GPU's shader code, translated to DXIL | the next milestone: until then, pipelines are accepted and not run, and draws are counted and skipped (labs 07 and 09) |
 
 The memory labs already built the part of the GPU layer that's hardest to get right: how title memory reaches the GPU (mirrors, uploads, GPU writes coming back). These labs build the API on top of it.
 
@@ -66,17 +66,17 @@ Nobody publishes D3D12.X's layout. Everything below was worked out from the titl
 
 | Slots | Methods | Seen |
 |---|---|---|
-| 7–29 | the desktop's, `GetNodeCount` to `CreatePlacedResource` | 8, 9, 26 in lab 01 |
-| 36–39, 41 | the desktop's `CreateFence`, `GetDeviceRemovedReason`, `GetCopyableFootprints`, `CreateQueryHeap`, `CreateCommandSignature` | 36 tested in lab 01 |
+| 7–29 | the desktop's, `GetNodeCount` to `CreatePlacedResource` | labs 01–07 |
+| 36–39, 41 | the desktop's `CreateFence`, `GetDeviceRemovedReason`, `GetCopyableFootprints`, `CreateQueryHeap`, `CreateCommandSignature` | labs 01–07 |
 | 48 | `CreateCommandQueueX`: a queue on a named engine | lab 01 |
-| 73 | `CreateCommandListX`: a list from a description | lab 01 (refused) |
-| 61, 62 | console sampler and compute-pipeline creation | not yet |
-| 70, 71 | console SRV and UAV creation "placed" in a heap | not yet |
-| 74, 75 | register and unregister a **page pool** (memory lab 11's pools) with the GPU | not yet |
-| 76 | committed-resource creation with console options | not yet |
-| 78–81 | frame pacing: interval, schedule, wait, statistics | not yet |
+| 73 | `CreateCommandListX`: a list from a description | labs 01 and 02 |
+| 61, 62 | console sampler and compute-pipeline creation | labs 04 and 07 |
+| 70, 71 | console SRV and UAV creation "placed" in a heap | lab 04 |
+| 74, 75 | register and unregister a **page pool** (memory lab 11's pools) with the GPU | lab 07 |
+| 76 | committed-resource creation with console options | lab 03 |
+| 78–81 | frame pacing: interval, schedule, wait, statistics | lab 02 |
 
-The "not yet" rows are where to look first when a probe reports those slots, and what to confirm before you trust them. Lab 01's probe will tell you when the title gets there.
+The last column says which lab answers each slot.
 
 **Struct-returning methods** come two ways (lab 01, Part 2): the device's (`GetCustomHeapProperties`, `GetResourceAllocationInfo`) take the result pointer **first** and the object second; the objects' own `GetDesc` take the object first and the result pointer second.
 
@@ -106,13 +106,19 @@ Forwarding is a shortcut for slots whose console method is the desktop's, exactl
 |---|---|---|---|
 | 00 | This roadmap | — | — |
 | 01 | [The device](LAB_GPU_01_DEVICE.md) | Probing an unknown object; the device, queues, allocators, fences and descriptor heaps as our objects; struct returns; the console's queue creation | 1–1½ days |
-| 02 | Command lists *(next)* | The console list's layout, with limits at zero; `CreateCommandListX`, `Close`, `Reset`, `ExecuteCommandLists`; fences; submit and wait | — |
-| 03 | Resources over title memory *(planned)* | Committed and placed resources at title addresses, page pools, through the memory labs' mirrors | — |
-| 04 | Descriptors *(planned)* | The console's raw descriptor records, rebuilt into host views on use | — |
-| 05 | Root signatures and pipelines *(planned)* | Root signatures; pipelines refused by name until the shader recompiler exists | — |
-| 06 | Frame pacing and present *(planned)* | The console's frame calls, a window and a swap chain | — |
+| 02 | [Console objects, command lists and the frame clock](LAB_GPU_02_LISTS.md) | Per-class console layouts (the class before slot 0, the host where the class says); the device's 0x58 bytes; software fences; the console list with limits at zero; submit and wait; frame pacing | 1½–2 days |
+| 03 | [Resources over title memory](LAB_GPU_03_RESOURCES.md) | Committed resources through the title's hooked allocator, heaps, placed resources and resources at an address; host textures; allocation info | 1½ days |
+| 04 | [Descriptor heaps are memory](LAB_GPU_04_DESCRIPTORS.md) | Heaps as memory with handles as addresses; records per slot; copies as memory moves; the console's own view creators | 1 day |
+| 05 | [The console's texture layouts](LAB_GPU_05_TEXTURE_LAYOUTS.md) | GFX10 tiling: block sizes, mip chains and tails, stencil planes, texel addressing; tile and detile | 2 days |
+| 06 | [The XG texture library](LAB_GPU_06_XG.md) | XGSuggestSwizzleMode and the texture computer: the layout record and copies | ½–1 day |
+| 07 | [Root signatures, pipelines and the device's answers](LAB_GPU_07_PIPELINE_OBJECTS.md) | Root signatures and the serializer; pipelines accepted, not run; the console's feature answers; query heaps, command signatures, page pools | 1 day |
+| 08 | [The title's own DLLs](LAB_GPU_08_TITLE_DLLS.md) | Mapping the DLLs the title ships with our loader: exports, TLS slots, DllMain | 1 day |
+| 09 | [List commands](LAB_GPU_09_LIST_COMMANDS.md) | Clears on the host GPU; memory writes and waits; upload memory; draws, dispatches and copies counted and skipped | 1½ days |
+| 10 | [Present, the display, and the frame loop](LAB_GPU_10_PRESENT.md) | PresentX through a host swap chain, in the title's own window; DXGI's adapter, output and display mode | 1 day |
+| 11 | [The shader hunt](LAB_GPU_11_SHADER_HUNT.md) | A stop traced through the debugger to its cause in an earlier lab; the page-number check | ½ day |
+| 12 | [The audio hardware, enough to carry on](LAB_GPU_12_AUDIO.md) | The APU heap, context arrays and the coprocessor; milestone 2 | 1 day |
 
-Each lab ends with the title's next stop, as DS labs 08 and 09 did. The planned labs will be written in the order the title asks for them.
+Each lab ends with the title's next stop, as DS labs 08 and 09 did. Lab 12 ends at **milestone 2**: the title runs its frame loop and presents to its window, thousands of frames with no stop. The next milestone runs its shaders.
 
 ---
 

@@ -62,6 +62,17 @@ The title's next blocker once DirectStorage lab 09 is done: it creates its D3D12
 |---|---|---|
 | 00 | [Roadmap and glossary](gpu/LAB_GPU_00_ROADMAP.md) | — |
 | 01 | [The device](gpu/LAB_GPU_01_DEVICE.md) | 1–1½ days |
+| 02 | [Console objects, command lists and the frame clock](gpu/LAB_GPU_02_LISTS.md) | 1½–2 days |
+| 03 | [Resources over title memory](gpu/LAB_GPU_03_RESOURCES.md) | 1½ days |
+| 04 | [Descriptor heaps are memory](gpu/LAB_GPU_04_DESCRIPTORS.md) | 1 day |
+| 05 | [The console's texture layouts](gpu/LAB_GPU_05_TEXTURE_LAYOUTS.md) | 2 days |
+| 06 | [The XG texture library](gpu/LAB_GPU_06_XG.md) | ½–1 day |
+| 07 | [Root signatures, pipelines and the device's answers](gpu/LAB_GPU_07_PIPELINE_OBJECTS.md) | 1 day |
+| 08 | [The title's own DLLs](gpu/LAB_GPU_08_TITLE_DLLS.md) | 1 day |
+| 09 | [List commands](gpu/LAB_GPU_09_LIST_COMMANDS.md) | 1½ days |
+| 10 | [Present, the display, and the frame loop](gpu/LAB_GPU_10_PRESENT.md) | 1 day |
+| 11 | [The shader hunt](gpu/LAB_GPU_11_SHADER_HUNT.md) | ½ day |
+| 12 | [The audio hardware, enough to carry on](gpu/LAB_GPU_12_AUDIO.md) | 1 day |
 
 ## Reference
 
