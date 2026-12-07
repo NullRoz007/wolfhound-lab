@@ -242,7 +242,7 @@ This is the title's `malloc`, and it's called *very* often. `attributes` packs:
 - **bits 24–28:** log2 of the alignment (12 means 4,096 bytes);
 - **bit 33:** the address must be below 4 GiB.
 
-The console lets a title install its own allocator hooks; without them, `XMemAlloc` *is* `XMemAllocDefault`. We start without hooks:
+The console lets a title install its own allocator: its executable exports `__XMemAllocationHooks__`, two routine pointers (allocate, free). `XMemAlloc` and `XMemFree` call them when the title has them, for the title's own calls and its middleware's; without them, `XMemAlloc` *is* `XMemAllocDefault`. The `...Default` functions never call the hooks.
 
 ```cpp
 constexpr ULONG64 ALLOC_32BIT = 1ull << 33;
@@ -263,8 +263,27 @@ static void WINAPI XMemFreeDefault(void *address, ULONG64 attributes) {
   _aligned_free(address);
 }
 
-static void *WINAPI XMemAlloc(SIZE_T size, ULONG64 attributes) { return XMemAllocDefault(size, attributes); }
-static void WINAPI XMemFree(void *address, ULONG64 attributes) { XMemFreeDefault(address, attributes); }
+struct AllocationHooks {
+  void *(WINAPI *alloc)(SIZE_T size, ULONG64 attributes);
+  void (WINAPI *free)(void *address, ULONG64 attributes);
+};
+
+static const AllocationHooks *Hooks() {
+  static const AllocationHooks *hooks;
+  if(!hooks) hooks = (const AllocationHooks *)HLE::HleTitleExport("__XMemAllocationHooks__");
+  return hooks;
+}
+
+static void *WINAPI XMemAlloc(SIZE_T size, ULONG64 attributes) {
+  const AllocationHooks *h = Hooks();
+  return h && h->alloc ? h->alloc(size, attributes) : XMemAllocDefault(size, attributes);
+}
+
+static void WINAPI XMemFree(void *address, ULONG64 attributes) {
+  const AllocationHooks *h = Hooks();
+  if(h && h->free) h->free(address, attributes);
+  else XMemFreeDefault(address, attributes);
+}
 ```
 
 ### Why these choices
@@ -272,6 +291,35 @@ static void WINAPI XMemFree(void *address, ULONG64 attributes) { XMemFreeDefault
 - **`_aligned_malloc` for ordinary blocks:** the CRT heap is fast for small allocations, and `_aligned_malloc` handles any power-of-two alignment. It must be freed with `_aligned_free`, never `free`: it stores a hidden header before the block.
 - **Minimum alignment 16:** x64 code assumes heap blocks are 16-byte aligned (SSE loads of `__m128`). Even if the title asks for less, give 16.
 - **32-bit blocks through `XMemVirtualAlloc`:** the CRT heap can't promise low addresses, but `XMemVirtualAlloc` can. That costs a whole 64 KiB reservation per block, even for a small one. That's fine because the title makes few of them. If a run shows thousands, a small sub-allocator becomes worth writing.
+- **The hooks are found by name in the mapped title's export table.** `GetProcAddress` can't do it: Windows' loader never loaded the title, so it doesn't know the image. Read the export directory yourself. Save the base in `main` right after `MapImage`, and look the name up on the first `XMemAlloc`:
+
+```cpp
+// Hle.h: void HleSetTitleImage(void *base); void *HleTitleImage(); void *HleTitleExport(const char *name);
+// Hle.cpp
+static void *titleImage;
+
+void HleSetTitleImage(void *base) { titleImage = base; }
+void *HleTitleImage() { return titleImage; }
+
+void *HleTitleExport(const char *name) {
+  uint8_t *base = (uint8_t *)titleImage;
+  if(!base) return nullptr;
+  IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+  IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+  if(!dir.VirtualAddress) return nullptr;
+  IMAGE_EXPORT_DIRECTORY *exports = (IMAGE_EXPORT_DIRECTORY *)(base + dir.VirtualAddress);
+  uint32_t *names = (uint32_t *)(base + exports->AddressOfNames);
+  uint16_t *ordinals = (uint16_t *)(base + exports->AddressOfNameOrdinals);
+  uint32_t *functions = (uint32_t *)(base + exports->AddressOfFunctions);
+  for(uint32_t i = 0; i < exports->NumberOfNames; i++) {
+    if(strcmp((const char *)(base + names[i]), name) == 0) return base + functions[ordinals[i]];
+  }
+  return nullptr;
+}
+
+// Wolfhound.cpp, in main, after peMapper.MapImage():
+  HLE::HleSetTitleImage(peMapper.mappedBase);
+```
 - **`XMemFree` gets the same attributes:** that's how the free side knows which allocator a pointer came from. The console API requires the title to pass the same attributes back, so we can rely on it.
 
 > **Exercise 4.1:** a title calls `XMemAlloc(100, 0x0C000000)`. What alignment does it get? What if it frees with attributes `0`?

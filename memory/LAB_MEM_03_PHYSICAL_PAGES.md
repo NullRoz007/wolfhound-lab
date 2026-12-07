@@ -18,7 +18,7 @@ The title can then allocate numbered 64 KiB pages and map each of them wherever 
 
 On the console, a title can work one level below ordinary allocation:
 
-1. **Allocate physical pages:** "give me 1,000 pages of 64 KiB". It gets back 1,000 **page numbers**, opaque to it.
+1. **Allocate physical pages:** "give me 1,000 pages of 64 KiB". It gets back 1,000 **page numbers**.
 2. **Reserve address space** for them, with `XMemVirtualAlloc` and the 64 KiB-page bit, **without** committing (lab 02, Exercise 1.1).
 3. **Map:** "put pages 17, 18, 400 at addresses A, A + 64 KiB, A + 128 KiB". From then on, those addresses *are* those pages.
 
@@ -195,11 +195,14 @@ struct Slice {
 };
 static std::unordered_map<ULONG_PTR, Slice> g_pages;   // page number -> slice
 static ULONG_PTR g_nextPage = 0x100000;                // numbers we hand out; 0 means "none"
+constexpr ULONG_PTR FRAMES = 16;                       // 4 KiB frames in a 64 KiB page
 static std::mutex g_physical;                          // guards everything in this part
 constexpr SIZE_T PAGE = 64 * 1024;
 ```
 
 **Why start at `0x100000`?** Page number 0 means "unmap" in the scatter call (Part 5). Starting high also makes page numbers easy to tell apart from addresses and counts in logs.
+
+**Why step by 16?** A page number counts **4 KiB frames**, not pages: a 64 KiB page is 16 frames, so every number the console hands out is a multiple of 16. The title relies on it. It keeps a page number in a 21-bit field as `number >> 4` and rebuilds it with `<< 4`. Hand out consecutive numbers instead and every 16 of them come back as the same number: 16 different allocations end up sharing one page, and each overwrites the others. Nothing fails at the time; data just turns up wrong later (the GPU labs track one such case down to the title's shaders).
 
 **Why a mutex?** The title calls these from many threads at once, streaming threads especially. `std::unordered_map` isn't safe to change from two threads at the same time. One lock around the bookkeeping is simple and cheap; these calls aren't per-frame-hot.
 
@@ -218,7 +221,8 @@ static BOOL WINAPI XMemAllocatePhysicalPages(ULONG64 flags, SIZE_T *count, ULONG
   auto *ours = (uint8_t *)MapViewOfFile(s, FILE_MAP_WRITE, 0, 0, SIZE_T(bytes));
   std::lock_guard<std::mutex> hold(g_physical);
   for (SIZE_T i = 0; i < *count; i++) {
-    pages[i] = g_nextPage++;
+    pages[i] = g_nextPage;
+    g_nextPage += FRAMES;
     g_pages[pages[i]] = {s, ULONG64(i) * PAGE, ours + i * PAGE};
   }
   return TRUE;
@@ -248,6 +252,7 @@ The title reserves the range with `XMemVirtualAlloc` and the 64 KiB-page bits, *
 // in XMemVirtualAlloc, after computing `host` and `kind`:
   bool placeholder = (type & PAGES_64K) == PAGES_64K && !(type & MEM_COMMIT);
   if (placeholder) {
+    if (type & MEM_REPLACE_PLACEHOLDER) return address;
     kind = MEM_RESERVE | MEM_RESERVE_PLACEHOLDER;
     host = PAGE_NOACCESS;   // placeholders take no protection
   }
@@ -255,6 +260,7 @@ The title reserves the range with `XMemVirtualAlloc` and the 64 KiB-page bits, *
 
 - **Both bits must be set** (`== PAGES_64K`): 2 MiB-page reservations are ordinary memory.
 - **Not committed:** a 64 KiB-page reservation the title commits itself is ordinary memory too.
+- **`MEM_REPLACE_PLACEHOLDER`:** the title carves a piece out of a placeholder it reserved itself. The piece stays a placeholder; mapping pages into it splits it (Part 5).
 
 > **Exercise 4.1:** the title reserves 1 GiB this way and maps 100 pages into it. How much commit charge does the reservation cost? How much do the pages cost?
 

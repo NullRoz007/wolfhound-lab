@@ -1,0 +1,203 @@
+# Changes to earlier labs
+
+Labs get things wrong, and sometimes a later lab is what finds out. When that happens the earlier lab is corrected in place, and the correction is listed here, newest first, with the code before and after. If you followed a lab before it changed, this chapter is what to bring your Wolfhound up to date with.
+
+Each entry says which lab changed, what was wrong, how it shows, and what to change. The tests the labs give are updated with them: if one of yours still asserts the old behaviour, change it too.
+
+---
+
+## Since milestone 1
+
+### Physical page numbers count 4 KiB frames
+
+**Labs:** Memory lab 03 (*Physical pages*), Part 3; DirectStorage lab 05 (*Pages*).
+
+**What was wrong:** page numbers were handed out one apart (`0x100000`, `0x100001`, ...), on the grounds that they are opaque to the title. They aren't. A page number counts 4 KiB frames, so a 64 KiB page's number is a multiple of 16, and the title relies on that: it keeps a page number in a 21-bit field as `number >> 4` and rebuilds it with `<< 4`.
+
+**How it shows:** with numbers one apart, every 16 pages come back from the title as the same number. Sixteen different allocations get mapped onto one page, and each overwrites the others. Nothing fails when it happens. The data turns up wrong later: for this title, the shaders it streams into physical memory are overwritten by unrelated data, its root signatures fail to build, and the first draw that needs one of those programs reads a null pointer.
+
+**Change:** step the numbers by 16.
+
+Before:
+
+```cpp
+static ULONG_PTR g_nextPage = 0x100000;                // numbers we hand out; 0 means "none"
+...
+  for (SIZE_T i = 0; i < *count; i++) {
+    pages[i] = g_nextPage++;
+    g_pages[pages[i]] = {s, ULONG64(i) * PAGE, ours + i * PAGE};
+  }
+```
+
+After:
+
+```cpp
+static ULONG_PTR g_nextPage = 0x100000;                // numbers we hand out; 0 means "none"
+constexpr ULONG_PTR FRAMES = 16;                       // 4 KiB frames in a 64 KiB page
+...
+  for (SIZE_T i = 0; i < *count; i++) {
+    pages[i] = g_nextPage;
+    g_nextPage += FRAMES;
+    g_pages[pages[i]] = {s, ULONG64(i) * PAGE, ours + i * PAGE};
+  }
+```
+
+Nothing else changes: the map is keyed by whatever number you hand out, and 0 still means "no page".
+
+### `GetDesc` takes the object first
+
+**Labs:** GPU lab 01 (*The device*), Part 2 and Part 6; the GPU roadmap.
+
+**What was wrong:** Part 2 said every struct-returning method takes the result pointer first and the object second. That holds for the device's methods (`GetCustomHeapProperties`, `GetResourceAllocationInfo`). The objects' own `GetDesc` methods are declared the other way in the console's headers: the object first, the result pointer second. The title's own calls show it: it calls `ID3D12Resource::GetDesc` with the resource in `rcx` and its buffer in `rdx`.
+
+**How it shows:** with the arguments swapped, `GetDesc` copies the title's buffer over your object, starting at its method table. Nothing fails at the call. The title fails later, the next time it calls a method of that object: it jumps through whatever its own buffer held.
+
+**Change:** swap the parameters of the queue's and the descriptor heap's `GetDesc` (and, when you write them in the later GPU labs, the resource's and the heap's).
+
+Before:
+
+```cpp
+static D3D12_COMMAND_QUEUE_DESC *QueueGetDesc(D3D12_COMMAND_QUEUE_DESC *ret, Object *self) {
+  *ret = ((ID3D12CommandQueue *)self->host)->GetDesc();
+  return ret;
+}
+static D3D12_DESCRIPTOR_HEAP_DESC *HeapGetDesc(D3D12_DESCRIPTOR_HEAP_DESC *ret, Object *self) {
+  *ret = ((ID3D12DescriptorHeap *)self->host)->GetDesc();
+  return ret;
+}
+```
+
+After:
+
+```cpp
+static D3D12_COMMAND_QUEUE_DESC *QueueGetDesc(Object *self, D3D12_COMMAND_QUEUE_DESC *ret) {
+  *ret = ((ID3D12CommandQueue *)self->host)->GetDesc();
+  return ret;
+}
+static D3D12_DESCRIPTOR_HEAP_DESC *HeapGetDesc(Object *self, D3D12_DESCRIPTOR_HEAP_DESC *ret) {
+  *ret = ((ID3D12DescriptorHeap *)self->host)->GetDesc();
+  return ret;
+}
+```
+
+The device's adapters stay as they were. The test that calls the queue's `GetDesc` changes with it:
+
+```cpp
+    using GetDesc = D3D12_COMMAND_QUEUE_DESC *(STDMETHODCALLTYPE *)(void *, D3D12_COMMAND_QUEUE_DESC *);
+    D3D12_COMMAND_QUEUE_DESC back = {};
+    Slot<GetDesc>(queue, 28)(queue, &back);
+```
+
+### The queue's slots, and the descriptor heap's handles
+
+**Lab:** GPU lab 01, Part 6.
+
+**What was wrong:** two things. The queue's table was built from the desktop's slot order, but this title is built against newer console headers, where every queue slot from 14 on sits two later: `Signal` is 16, `Wait` 17, `GetTimestampFrequency` 18 and `GetDesc` 28. And the descriptor heap's `GetCPUDescriptorHandleForHeapStart` and `GetGPUDescriptorHandleForHeapStart` were written as struct returns with a result pointer, but their handles are 8 bytes, which come back in `rax`.
+
+**How it shows:** a fence signal that lands in the wrong method, a queue description read from a timestamp call; and heap start handles that are the address of the title's own buffer rather than the heap's start.
+
+**Change:** set the queue's slots by hand, and return the handles by value.
+
+Before:
+
+```cpp
+  Build(queue, D3D12CommandQueueNames, {3, 4, 6, 16, 17});   // + GetTimestampFrequency, GetClockCalibration
+  queue.vtable[18] = (void *)&QueueGetDesc;
+...
+static D3D12_CPU_DESCRIPTOR_HANDLE *HeapCpuStart(D3D12_CPU_DESCRIPTOR_HANDLE *ret, Object *self) {
+  *ret = ((ID3D12DescriptorHeap *)self->host)->GetCPUDescriptorHandleForHeapStart();
+  return ret;
+}
+```
+
+After:
+
+```cpp
+  Build(queue, D3D12CommandQueueNames, {3, 4, 6});
+  queue.vtable[16] = (void *)&QueueSignal;
+  queue.vtable[17] = (void *)&QueueWait;
+  queue.vtable[18] = (void *)&QueueTimestampFrequency;
+  queue.vtable[28] = (void *)&QueueGetDesc;
+...
+static SIZE_T STDMETHODCALLTYPE HeapCpuStart(Object *self) {
+  return ((ID3D12DescriptorHeap *)self->host)->GetCPUDescriptorHandleForHeapStart().ptr;
+}
+static UINT64 STDMETHODCALLTYPE HeapGpuStart(Object *self) {
+  return ((ID3D12DescriptorHeap *)self->host)->GetGPUDescriptorHandleForHeapStart().ptr;
+}
+```
+
+`QueueSignal`, `QueueWait` and `QueueTimestampFrequency` forward to the host queue, with the fence's host object for the first two.
+
+### The title's allocation hooks
+
+**Lab:** Memory lab 02 (*XMem*).
+
+**What was wrong:** `XMemAlloc` and `XMemFree` always went to the default allocator, on the grounds that the title installs no hooks. It does: its executable exports `__XMemAllocationHooks__`, two routine pointers, and `XMemAlloc` must call them when they are there.
+
+**How it shows:** the title's own allocator never sees the allocations it expects to manage, so its bookkeeping and ours disagree about who owns what.
+
+**Change:** find the export once and call through it. The title's image was mapped by our loader, not Windows', so `GetProcAddress` can't find it: read the export directory yourself (the lab gives `HleTitleExport`).
+
+Before:
+
+```cpp
+static void *WINAPI XMemAlloc(SIZE_T size, ULONG64 attributes) { return XMemAllocDefault(size, attributes); }
+static void WINAPI XMemFree(void *address, ULONG64 attributes) { XMemFreeDefault(address, attributes); }
+```
+
+After:
+
+```cpp
+struct AllocationHooks {
+  void *(WINAPI *alloc)(SIZE_T size, ULONG64 attributes);
+  void (WINAPI *free)(void *address, ULONG64 attributes);
+};
+
+static const AllocationHooks *Hooks() {
+  static const AllocationHooks *hooks;
+  if(!hooks) hooks = (const AllocationHooks *)HLE::HleTitleExport("__XMemAllocationHooks__");
+  return hooks;
+}
+
+static void *WINAPI XMemAlloc(SIZE_T size, ULONG64 attributes) {
+  const AllocationHooks *h = Hooks();
+  return h && h->alloc ? h->alloc(size, attributes) : XMemAllocDefault(size, attributes);
+}
+
+static void WINAPI XMemFree(void *address, ULONG64 attributes) {
+  const AllocationHooks *h = Hooks();
+  if(h && h->free) h->free(address, attributes);
+  else XMemFreeDefault(address, attributes);
+}
+```
+
+and, in `main`, right after `peMapper.MapImage()`:
+
+```cpp
+  HLE::HleSetTitleImage(peMapper.mappedBase);
+```
+
+### Carved placeholders
+
+**Labs:** Memory lab 03 (*Physical pages*) and lab 04 (*Regions*).
+
+**What was wrong:** a `XMemVirtualAlloc` call with `MEM_REPLACE_PLACEHOLDER` was treated like any other call with an address: as a commit inside a reservation we already know. It isn't. The title is carving a piece out of a placeholder it reserved itself, and the piece stays a placeholder (mapping pages into it splits it later). It can also be GPU-visible when the placeholder around it wasn't.
+
+**How it shows:** the commit fails on a placeholder, and the carved piece never becomes a region, so the GPU side never mirrors memory the title then uses for resources.
+
+**Change:** in lab 03's placeholder branch, return the address as it is; in lab 04, register the piece as a region when it is GPU-visible and not one already.
+
+```cpp
+    if (type & MEM_REPLACE_PLACEHOLDER) {
+      Memory::Kind k = Memory::KindOf(protect);
+      if (k != Memory::Kind::CpuOnly && !Memory::Find(address)) Memory::Add(address, size, k, false);
+      return address;
+    }
+```
+
+### Remembering what placement learned: the ways out
+
+**Lab:** Memory lab 13 (*Remembering what placement learned*).
+
+**What changed:** not a fix but a rewrite of the saving. The first version saved from an `atexit` handler, which the title never reaches: it leaves through the C runtime's `exit` or `_exit`, or `TerminateProcess`, and none of those run our handler. Part 4 now wraps the title's three ways out (`Process.cpp`), Part 5 adds spot checks that correct a wrong verdict, and the table is also saved from the counters line whenever it changed, so a crash loses at most a second of learning. If you followed the first version, replace your `atexit` call with Part 4.

@@ -78,7 +78,7 @@ Nobody publishes D3D12.X's layout. Everything below was worked out from the titl
 
 The "not yet" rows are where to look first when a probe reports those slots, and what to confirm before you trust them. Lab 01's probe will tell you when the title gets there.
 
-**Struct-returning methods** (`GetCustomHeapProperties`, `GetDesc`, and the like) take the result pointer **first** and the object second (lab 01, Part 2).
+**Struct-returning methods** come two ways (lab 01, Part 2): the device's (`GetCustomHeapProperties`, `GetResourceAllocationInfo`) take the result pointer **first** and the object second; the objects' own `GetDesc` take the object first and the result pointer second.
 
 **Command recording is inlined.** The title records commands with code compiled into it: it writes the GPU's packets straight into the list's memory while the list's "put" pointer is below a limit, and calls the list's method only past it. Keep every limit at zero, and every command arrives as a method call that you translate. You never parse a packet. Lab 02 builds that.
 
@@ -139,7 +139,7 @@ The console's D3D12 is HLE code, like `XMem` and `DStorage`: it all goes in `src
 | **Our object** | What the title holds: the console's header and slot order, with the host object inside. |
 | **Forwarding** | A slot that jumps straight to the host object's same slot. |
 | **Probe** | A slot (or a whole object) that logs what the title asked for, then refuses. |
-| **Struct return** | A method that returns a structure. The title passes a pointer for the result as the first argument. |
+| **Struct return** | A method that returns a structure. The title passes a pointer for the result: first for the device's methods, second (after the object) for `GetDesc`. |
 | **Put pointer, limit** | The inline recording state in a command list: packets are written while put < limit. |
 | **Engine, pipe** | The console GPU's hardware queues. `CreateCommandQueueX` names one; the host picks its own. |
 | **Page pool** | Memory lab 11's physical pages, registered with the GPU so resources can live in them. |

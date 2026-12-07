@@ -74,7 +74,7 @@ then your first page is number 0. But in the title's page lists, and in its page
 static uint64_t nextPage = 0x100000;   // 0 is never a page: it means "none"
 ```
 
-Nothing else changes. Page numbers are opaque to the title, which stores and passes back whatever you gave it.
+Lab 03 also steps the numbers by 16 (they count 4 KiB frames, and the title keeps them as `number >> 4`). Keep that too.
 
 ### Free the pages you were asked to free
 

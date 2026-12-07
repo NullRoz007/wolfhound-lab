@@ -4,7 +4,7 @@
 
 **Time:** about half a day.
 
-**You'll touch:** `Memory.h`, `Memory.cpp`, `Wolfhound.cpp`, `MemoryTests.cpp`.
+**You'll touch:** `Memory.h`, `Memory.cpp`, `Wolfhound.cpp`, new `src/HLE/Process.cpp` (add it to **both** projects), `Hle.cpp`, `MemoryTests.cpp`.
 
 **Before you start:** lab 12 is done and its tests pass.
 
@@ -20,7 +20,7 @@ Keeping the table brings three risks that a table in memory doesn't have:
 
 | Risk | What could happen | The safeguard |
 |---|---|---|
-| A wrong verdict lasts | One unlucky pair of clean probations puts a read kind in BAR VRAM on every run, forever | Spot checks: one in 16 allocations of a write-only kind goes on probation again (Part 4) |
+| A wrong verdict lasts | One unlucky pair of clean probations puts a read kind in BAR VRAM on every run, forever | Spot checks: one in 16 allocations of a write-only kind goes on probation again (Part 5) |
 | A half-written file | Wolfhound is killed mid-save, and the next run reads garbage | Write to a temporary file, then rename it over the old one, plus a checksum (Parts 1–2) |
 | The file outlives its meaning | A different title build uses the same request for something else; or you change `Signature`, and old signatures mean nothing | One file per title build (Part 3), and a format version you bump (Part 1) |
 
@@ -67,6 +67,12 @@ static uint64_t Checksum(const LearnedRecord *records, size_t count) {
 - **Fixed sizes, and `reserved` bytes written as 0.** A struct with padding the compiler fills with whatever was in memory would change the checksum from run to run for the same table. `reserved` makes the padding explicit, and the code always writes zeros there.
 - **The version is what you bump** when you change `Signature`, for example lab 12's FNV-1a for another hash. Every signature changes value, so an old file would hold numbers that match nothing, or worse, match by accident. A version mismatch empties the table cleanly.
 - **The record keeps `clean`, not just a verdict.** A kind with one clean probation is half way. Keeping the count carries that progress into the next run.
+
+> **Using a serialization library instead.** A library such as cereal can write the table for you: `archive(g_learned)` writes a whole `unordered_map`, given a `serialize` function in `Learned`. That works too, and the rest of this lab stays the same. Four things to know if you go that way:
+> - **Cereal is header-only.** Add the folder that *contains* `cereal\` (`cereal-1.3.2\include`) to the include path, in both projects if `Memory.h` includes it. Don't list its `.hpp` files as `ClCompile` items: MSBuild would try to compile them as source files.
+> - **It adds no magic or version.** Write your own first, with `archive(magic, version, g_learned)`, and on loading, read and check those two before reading the table.
+> - **A truncated file throws `cereal::Exception`.** Catch it, and clear the table: cereal may have loaded part of it before it hit the end.
+> - **It doesn't make saving safe.** `std::ofstream` on the real path empties the file the moment it opens. Serialize into a `std::ostringstream` under the lock, then write those bytes with Part 2's write, flush and rename.
 
 ---
 
@@ -136,7 +142,9 @@ void Report() {
 }
 ```
 
-**Why not only at exit?** Because the title rarely exits through `main`. It ends with `ExitProcess`, a crash, or you closing the window, and none of those run `atexit` handlers reliably. Saving within a second of learning means a run that's killed loses at most a second of learning. Save at a normal exit too (Part 3), for the last second.
+**Why not only at exit?** Because there's no exit you can count on. The title never returns to Wolfhound's `main`, so `atexit` handlers registered there don't run (Part 4 shows how it really leaves). A crash, a debugger stopping the process, or you closing the window may not run anything at all. Saving within a second of learning means a run that's killed any of those ways loses at most a second of learning. Part 4 saves that last second when the title ends itself.
+
+**Never *inside* the crash reporter.** Calling `SaveLearned` there looks natural, but it's the riskiest place of all. The reporter runs inside an exception handler, on the thread that faulted. If that thread faulted inside `malloc`, it holds the heap's lock. If it faulted inside `Learn`, it holds `g_learnLock`. `SaveLearned` needs both, so it waits forever for a lock its own thread holds, and the process hangs instead of dying. A crash can still save, through another thread with a time limit; Part 4 ends with how.
 
 `Learn` now sets the flag, and becomes public so the tests can teach directly:
 
@@ -156,7 +164,7 @@ void Learn(uint64_t signature, bool read) {
 }
 ```
 
-**Only a change that matters asks for a save.** Spot checks (Part 4) keep adding clean probations to settled kinds. Those don't change any decision, so they don't trigger a save. The higher count is still written with the next save that happens for another reason.
+**Only a change that matters asks for a save.** Spot checks (Part 5) keep adding clean probations to settled kinds. Those don't change any decision, so they don't trigger a save. The higher count is still written with the next save that happens for another reason.
 
 ---
 
@@ -244,19 +252,156 @@ Open the table in `main`, after the traps are in and before the title runs a lin
 ```cpp
 // src/Wolfhound.cpp
   Memory::InstallTraps();
-  Memory::OpenLearned(Memory::LearnedPath(title));   // before the title allocates
+  Memory::OpenLearned(Memory::LearnedPath(title));   // before any title code
+  peMapper.RunTlsCallbacks();                         // title code: it can allocate too
   ...
-  std::atexit([] { Memory::SaveLearned(); });         // the last second, at a normal exit
   peMapper.StartImage();
 ```
 
-`atexit` takes a `void (*)()`. `SaveLearned` returns a `bool`, so it's wrapped in a lambda with no captures, which converts to a plain function pointer. If you started a save function of your own registered with `atexit`, this replaces it.
+**Before the TLS callbacks,** not just before `StartImage`. They're the title's code, and the first of it to run. An allocation there would ask `LearnedWriteOnly` before the table had been loaded.
+
+There's no `atexit` here. Part 4 says why, and what takes its place. If you started a save function of your own registered with `atexit`, remove that registration.
 
 > **Exercise 3.1:** you copy the game folder to another drive and run Wolfhound from there. Does it find the table the first folder's runs learned? What if you then install a title update into the copy?
 
 ---
 
-## Part 4: Spot checks
+## Part 4: The title's ways out
+
+`Report` saves everything but the last second. To save that too, save when the title ends the process.
+
+`atexit` can't do it. A handler registered in Wolfhound's `main` runs when *Wolfhound's* C runtime runs `exit`, and the title never returns into `main` for that to happen. You have to catch the title where it leaves. To find where that is, list its imports that end processes (DS lab 08's import census, or any PE tool). For this title:
+
+| Import | From | What it does |
+|---|---|---|
+| `exit` | `api-ms-win-crt-runtime-l1-1-0.dll` | the C runtime's normal end: runs the title's `atexit` handlers, then `ExitProcess` |
+| `_exit` | the same | ends straight away, without the handlers |
+| `TerminateProcess` | `api-ms-win-core-processthreads-l1-1-0.dll` | ends any process, its own included |
+| `abort` | the C runtime | a crash in all but name: left alone, like the crash reporter |
+
+There's no `ExitProcess` import. The C runtime's `exit` calls `ExitProcess` from inside `ucrtbase`, through `ucrtbase`'s own imports, not the title's, so the binder never sees that call. Wrap the three the title does import. Each saves, then does exactly what the title asked:
+
+```cpp
+// src/HLE/Process.cpp
+#include "Hle.h"
+#include "Memory.h"
+#include <Windows.h>
+#include <cstdio>
+
+namespace HLE {
+namespace Process {
+
+using ExitFn = void(__cdecl *)(int);
+
+// The C runtime's own function, as the title's import would have bound it.
+static ExitFn Runtime(const char *name) {
+  static HMODULE crt = LoadLibraryA("api-ms-win-crt-runtime-l1-1-0.dll");
+  return (ExitFn)GetProcAddress(crt, name);
+}
+
+static void __cdecl TitleExit(int code) {
+  fprintf(stderr, "[process] exit(%d)\n", code);
+  Memory::SaveLearned();
+  Runtime("exit")(code);
+}
+
+static void __cdecl TitleQuickExit(int code) {
+  fprintf(stderr, "[process] _exit(%d)\n", code);
+  Memory::SaveLearned();
+  Runtime("_exit")(code);
+}
+
+static BOOL WINAPI TitleTerminateProcess(HANDLE process, UINT code) {
+  if (process == GetCurrentProcess() || GetProcessId(process) == GetCurrentProcessId()) {
+    fprintf(stderr, "[process] TerminateProcess(self, %u)\n", code);
+    Memory::SaveLearned();
+  }
+  return TerminateProcess(process, code);
+}
+
+extern const HleExport processExports[] = {
+  {"api-ms-win-crt-runtime-l1-1-0.dll",          "exit",             (void *)&TitleExit},
+  {"api-ms-win-crt-runtime-l1-1-0.dll",          "_exit",            (void *)&TitleQuickExit},
+  {"api-ms-win-core-processthreads-l1-1-0.dll",  "TerminateProcess", (void *)&TitleTerminateProcess},
+};
+extern const size_t processExportsCount = sizeof(processExports) / sizeof(processExports[0]);
+
+}  // namespace Process
+}  // namespace HLE
+```
+
+Register the table in `Hle.cpp`, as every module does:
+
+```cpp
+// src/HLE/Hle.cpp
+namespace Process { extern const HleExport processExports[]; extern const size_t processExportsCount; }
+...
+  {Process::processExports, Process::processExportsCount},   // in modules[]
+```
+
+- **This is the safe place to save.** These run on an ordinary title thread, at a point the title chose, holding none of our locks. That's unlike the crash reporter (Part 2).
+- **`Runtime` loads the API-set name the title imports,** which Windows resolves to the same `ucrtbase.dll` the title's other C runtime calls go to. So the real `exit` still runs the title's own `atexit` handlers and flushes its streams: the title shuts down exactly as it would have without us.
+- **`TerminateProcess` saves only when the title ends itself.** `GetCurrentProcess()` returns a pseudo-handle (-1), but the title may pass a real handle to itself, so the process ids are compared too. Ending some other process isn't a reason to save.
+- **`_exit` is named `TitleQuickExit`,** because a function name starting with an underscore and a capital letter is reserved in C++.
+- **No unit tests for these.** Calling any of them ends the process, test runner included. You'll see them work on the title: an `[process] exit(...)` line, then a `[memory]` save.
+
+> **Exercise 4.1:** why does `TitleExit` call the C runtime's `exit`, and not `ExitProcess` directly?
+
+### And on a crash
+
+A crash is the one way out with no safe place to save: the crash reporter runs on the thread that faulted, which may hold the very locks a save needs (Part 2). So the reporter doesn't save. It asks a thread of our own to save, and waits for it, but only for a limited time:
+
+```cpp
+// Memory.cpp
+// A crash's save, made on a thread of our own. The crash reporter runs on the
+// thread that faulted, which may hold the heap's lock or g_learnLock, so it
+// never saves itself: it asks this thread, and waits a bounded time.
+static HANDLE g_saveAsked, g_saveDone;
+static DWORD g_saverThread;
+
+static DWORD WINAPI Saver(void *) {
+  for (;;) {
+    WaitForSingleObject(g_saveAsked, INFINITE);
+    SaveLearnedIfChanged();
+    SetEvent(g_saveDone);
+  }
+}
+
+// Starts the saver thread, once. OpenLearned calls it.
+static void StartSaver() {
+  if (g_saveAsked) return;
+  g_saveAsked = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // auto-reset: one request, one save
+  g_saveDone = CreateEventW(nullptr, TRUE, FALSE, nullptr);     // manual-reset: cleared before each request
+  CloseHandle(CreateThread(nullptr, 0, Saver, nullptr, 0, &g_saverThread));
+}
+
+// For the crash reporter: saves on the saver thread, and waits at most
+// `timeoutMs` for it. False if it didn't finish in time (or can't run).
+bool SaveLearnedFromCrash(DWORD timeoutMs) {
+  if (!g_saveAsked || GetCurrentThreadId() == g_saverThread) return false;
+  ResetEvent(g_saveDone);
+  SetEvent(g_saveAsked);
+  return WaitForSingleObject(g_saveDone, timeoutMs) == WAIT_OBJECT_0;
+}
+```
+
+Call `StartSaver()` at the start of `OpenLearned` (it's below `OpenLearned` in the file, so declare `static void StartSaver();` above it), declare `bool SaveLearnedFromCrash(DWORD timeoutMs);` in `Memory.h`, and call it from the crash reporter, after the report is printed:
+
+```cpp
+// src/ExceptionHandler/CrashReporter.cpp
+  CrashReporter::PrintStack(context);
+  Memory::SaveLearnedFromCrash(1000);   // on the saver thread; gives up after a second
+  return EXCEPTION_CONTINUE_SEARCH;
+```
+
+- **Why this can't hang.** The faulting thread takes no lock and allocates nothing: it sets one event and waits on another, with a time limit. If the saver gets stuck behind a lock the crashed thread holds, the wait ends after a second and the crash goes on as before. The stuck saver dies with the process. The worst case is a crash that's a second slower and saves nothing. That's what happened without this anyway, and `Report` saved at most a second earlier.
+- **`SaveLearnedIfChanged`, not `SaveLearned`.** The reporter also sees exceptions the title handles itself (it returns `EXCEPTION_CONTINUE_SEARCH`, so the title's own handlers still get their turn). Most of those come when nothing new has been learned, so the request costs a thread round trip and no file write.
+- **The saver can crash too.** If it faults inside a save, the reporter runs on the saver thread itself, and asking it to save would mean waiting a second for a thread that's busy waiting. `GetCurrentThreadId() == g_saverThread` catches that.
+- **Why a manual-reset `g_saveDone`?** It stays set until reset, so a save that finishes just before the reporter starts waiting still counts. Resetting it before each request means an old "done" can't answer a new request.
+
+---
+
+## Part 5: Spot checks
 
 A saved verdict is only as good as the two probations behind it. If both happened to miss the title's reads, lab 12 placed later allocations of that kind in BAR VRAM for the rest of that run. Now it would do so on every future run too. The cost of that mistake is high: the CPU reads BAR memory uncached, across PCIe, about 100 times slower than RAM.
 
@@ -304,11 +449,11 @@ bool LearnedWriteOnly(uint64_t signature, bool *probe) {
 - **What a spot check costs:** one allocation in 16 of a write-only kind takes the mirror path. That's about 6% of what learning saves, in exchange for a wrong verdict being corrected within 16 allocations.
 - **What it can't fix:** allocations of that kind already placed in BAR VRAM stay there until the title frees them. A spot check corrects the future, not the past.
 
-> **Exercise 4.1:** why is it fine that `asked` isn't saved in the file?
+> **Exercise 5.1:** why is it fine that `asked` isn't saved in the file?
 
 ---
 
-## Part 5: Prove it
+## Part 6: Prove it
 
 The tests need one more function, to start each one with an empty table and nowhere to save:
 
@@ -320,6 +465,7 @@ std::wstring LearnedPath(const char *titlePath);
 bool OpenLearned(const std::wstring &path);
 bool SaveLearned();
 void SaveLearnedIfChanged();
+bool SaveLearnedFromCrash(DWORD timeoutMs);    // the crash reporter's save (Part 4)
 void ForgetLearned();                          // tests: an empty table, saved nowhere
 ```
 
@@ -444,6 +590,16 @@ TEST_CLASS(Lab13Remembering) {
     Assert::IsTrue(Probes(A), L"its one clean probation came back");
   }
 
+  TEST_METHOD(ACrashSavesThroughTheSaver) {
+    std::wstring path = TestPath();
+    Memory::ForgetLearned();
+    Memory::OpenLearned(path);
+    Memory::Learn(A, false);
+    Assert::IsTrue(Memory::SaveLearnedFromCrash(2000), L"the saver finished within the wait");
+    Assert::AreNotEqual(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(path.c_str()), L"and wrote the table");
+    Assert::IsTrue(Memory::SaveLearnedFromCrash(2000), L"nothing new: a quick round trip, no write");
+  }
+
   TEST_METHOD(WriteOnlyKindsAreSpotChecked) {
     Memory::ForgetLearned();
     Memory::Learn(A, false);
@@ -468,7 +624,7 @@ TEST_CLASS(Lab13Remembering) {
 
 ---
 
-## Part 6: On the title
+## Part 7: On the title
 
 Run the title:
 
@@ -482,6 +638,16 @@ Today that's all you'll see. A probation ends after 256 *submissions*, and the t
 [memory] learned: <N> kinds (<M> write-only) from C:\Users\...\learned\....bin
 ```
 
+The binder's log also shows Part 4's wrappers taking the title's imports:
+
+```
+	api-ms-win-crt-runtime-l1-1-0.dll!exit -> ours ...
+	api-ms-win-crt-runtime-l1-1-0.dll!_exit -> ours ...
+	api-ms-win-core-processthreads-l1-1-0.dll!TerminateProcess -> ours ...
+```
+
+The `[process]` lines themselves appear only once the title gets as far as ending itself. For now it stops at a breakpoint first.
+
 To start learning over, delete the file. To start over for everyone after changing `Signature`, bump `kLearnedVersion`.
 
 ---
@@ -489,8 +655,10 @@ To start learning over, delete the file. To start over for everyone after changi
 ## Done when
 
 - [ ] the learned table is saved to `%LOCALAPPDATA%\Wolfhound\learned\<build>.bin` by write, flush and rename;
-- [ ] `Report` saves within a second of anything being learned, and a normal exit saves too;
-- [ ] `main` loads the table before the title runs, and logs what it loaded or why it ignored the file;
+- [ ] `Report` saves within a second of anything being learned;
+- [ ] a crash saves through the saver thread, waiting at most a second, never inside the exception handler;
+- [ ] the title's `exit`, `_exit` and `TerminateProcess` (of itself) save before the process ends, and there's no `atexit`;
+- [ ] `main` loads the table before the TLS callbacks, and logs what it loaded or why it ignored the file;
 - [ ] a damaged file, or one of another version, is ignored;
 - [ ] one in 16 allocations of a write-only kind goes on probation again;
 - [ ] `Lab13Remembering` passes, along with lab 12's tests.
@@ -507,6 +675,12 @@ Yes. The file is named after the executable's size and last-write time, not its 
 
 <details>
 <summary>Exercise 4.1</summary>
+
+`exit` is the title's own shutdown, and `ExitProcess` would skip it. Before it calls `ExitProcess`, the C runtime's `exit` runs the handlers the title registered with `atexit` and flushes the title's open `FILE` streams. Those might hold the last lines of a log, or a settings file half written. Calling `ExitProcess` instead would quietly drop all of that. The wrapper's job is to add a save, not to change how the title ends.
+</details>
+
+<details>
+<summary>Exercise 5.1</summary>
 
 `asked` only decides *which* allocation in 16 is checked. It carries no evidence about the kind. Starting it at 0 on each run means the 16th allocation of the run is checked rather than, say, the 9th. Either way, one in 16 is checked. Saving it would add a field, and a version bump, for nothing.
 </details>

@@ -188,7 +188,7 @@ Making that safe needs reference counts or deferred freeing. Leaking a region co
 
 ## Part 3: Registering from `XMemVirtualAlloc`
 
-Only **fresh** reservations become regions: calls with `address == nullptr`. A call with an address commits inside a reservation that already exists (and is already registered, if it's GPU-visible).
+Only **fresh** reservations become regions: calls with `address == nullptr`, and the pieces the title carves out of its own placeholders. Any other call with an address commits inside a reservation that already exists (and is already registered, if it's GPU-visible).
 
 ```cpp
 // Xmem.cpp, at the end of XMemVirtualAlloc:
@@ -197,6 +197,16 @@ Only **fresh** reservations become regions: calls with `address == nullptr`. A c
     Memory::Kind k = Memory::KindOf(protect);   // the console's protect: GPU bits included
     if (k != Memory::Kind::CpuOnly) Memory::Add(at, size, k, !placeholder);
   }
+```
+
+```cpp
+// Xmem.cpp, lab 03's placeholder branch: a carved piece of a CPU-only
+// placeholder can be GPU-visible itself.
+    if (type & MEM_REPLACE_PLACEHOLDER) {
+      Memory::Kind k = Memory::KindOf(protect);
+      if (k != Memory::Kind::CpuOnly && !Memory::Find(address)) Memory::Add(address, size, k, false);
+      return address;
+    }
 ```
 
 Note which value goes to `KindOf`: the console's `protect`, **not** `host`. `host` has had the GPU bits stripped for Windows (lab 02), and those bits are what we're classifying on.

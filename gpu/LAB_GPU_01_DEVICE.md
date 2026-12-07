@@ -1,6 +1,6 @@
 # Lab GPU-01: The device
 
-**Goal:** `D3D12XboxCreateDevice` hands the title a device it can use: our own object, laid out as the console's, standing for the host's D3D12 device. On the way, you'll find out what the title wants from it with a **probe**, learn why struct-returning methods arrive with their arguments swapped, and meet the first method the desktop doesn't have.
+**Goal:** `D3D12XboxCreateDevice` hands the title a device it can use: our own object, laid out as the console's, standing for the host's D3D12 device. On the way, you'll find out what the title wants from it with a **probe**, learn why some struct-returning methods arrive with their arguments swapped, and meet the first method the desktop doesn't have.
 
 **Time:** 1–1½ days.
 
@@ -107,7 +107,9 @@ The title stopped because slot 8 refused: no queue, so the assert. That's the pr
 
 The desktop's `ID3D12Device` is a C++ class, so the host's method wants the first row. But the console's headers call through a table of **plain function pointers**, `D3D12_HEAP_PROPERTIES (*)(ID3D12Device *This, UINT, D3D12_HEAP_TYPE)`, so the title passes the second row. You can see both spellings in the SDK's own `d3d12.h`: its C interface lists each struct-returning method twice, one for each convention, under `#if`/`#else`.
 
-So every struct-returning method needs a hand-written adapter: take the result pointer first and the object second, call the host's member function, and store the value:
+Not every one, though. The objects' own `GetDesc` methods (the queue's, the descriptor heap's, later the resource's and the heap's) are declared the other way in the console's headers: the object first, the result pointer second, the member-function row. You can see it in the title's code, which calls `ID3D12Resource::GetDesc` with the resource in `rcx` and its buffer in `rdx`. Get this one backwards and `GetDesc` copies the title's buffer over your object's header; nothing fails until the title calls a method through the header it wrote over.
+
+So every struct-returning method needs a hand-written adapter. For the device's, take the result pointer first and the object second, call the host's member function, and store the value:
 
 ```cpp
 static D3D12_HEAP_PROPERTIES *GetCustomHeapProperties(D3D12_HEAP_PROPERTIES *ret, Object *self, UINT node,
@@ -117,7 +119,18 @@ static D3D12_HEAP_PROPERTIES *GetCustomHeapProperties(D3D12_HEAP_PROPERTIES *ret
 }
 ```
 
-The function returns `ret` too, because the convention says the hidden pointer comes back in `rax`.
+For `GetDesc`, the object comes first:
+
+```cpp
+static D3D12_COMMAND_QUEUE_DESC *QueueGetDesc(Object *self, D3D12_COMMAND_QUEUE_DESC *ret) {
+  *ret = ((ID3D12CommandQueue *)self->host)->GetDesc();
+  return ret;
+}
+```
+
+Either way the function returns `ret` too, because the convention says the hidden pointer comes back in `rax`.
+
+A structure of 8 bytes or less is different: it fits a register, so it comes back in `rax` like any value, with no hidden pointer, and `This` stays in `rcx`. The descriptor heap's `GetCPUDescriptorHandleForHeapStart` and `GetGPUDescriptorHandleForHeapStart` return 8-byte handles, so their adapters return the handle's value.
 
 > **This is why a probe on a struct-returning slot is dangerous.** The probe returns `E_NOTIMPL` in `rax`, which the title takes as the address of its result, and the result buffer stays unwritten. In Part 1 the title carried on regardless, with garbage heap properties. Write struct-returning slots **before** the title relies on them: Part 6 does every one of the device, queue and descriptor heap.
 
@@ -396,9 +409,8 @@ static HRESULT Out(HRESULT hr, REFIID riid, void **out) {
 
 ```cpp
 // --- struct-returning methods ---------------------------------------------------
-// The title calls these as plain functions returning a struct: the result
-// pointer comes first (rcx) and the object second (rdx). The host's C++ methods
-// want the object first, so each one is written out with the two swapped.
+// The device's: the result pointer comes first (rcx) and the object second
+// (rdx). The objects' GetDesc: the object first, the result pointer second.
 
 static D3D12_RESOURCE_ALLOCATION_INFO *GetResourceAllocationInfo(
     D3D12_RESOURCE_ALLOCATION_INFO *ret, Object *self, UINT mask, UINT count, const D3D12_RESOURCE_DESC *descs) {
@@ -410,21 +422,28 @@ static D3D12_HEAP_PROPERTIES *GetCustomHeapProperties(D3D12_HEAP_PROPERTIES *ret
   *ret = ((ID3D12Device *)self->host)->GetCustomHeapProperties(node, type);
   return ret;
 }
-static D3D12_COMMAND_QUEUE_DESC *QueueGetDesc(D3D12_COMMAND_QUEUE_DESC *ret, Object *self) {
+static D3D12_COMMAND_QUEUE_DESC *QueueGetDesc(Object *self, D3D12_COMMAND_QUEUE_DESC *ret) {
   *ret = ((ID3D12CommandQueue *)self->host)->GetDesc();
   return ret;
 }
-static D3D12_DESCRIPTOR_HEAP_DESC *HeapGetDesc(D3D12_DESCRIPTOR_HEAP_DESC *ret, Object *self) {
+static HRESULT STDMETHODCALLTYPE QueueSignal(Object *self, Object *fence, UINT64 value) {
+  return ((ID3D12CommandQueue *)self->host)->Signal((ID3D12Fence *)fence->host, value);
+}
+static HRESULT STDMETHODCALLTYPE QueueWait(Object *self, Object *fence, UINT64 value) {
+  return ((ID3D12CommandQueue *)self->host)->Wait((ID3D12Fence *)fence->host, value);
+}
+static HRESULT STDMETHODCALLTYPE QueueTimestampFrequency(Object *self, UINT64 *out) {
+  return ((ID3D12CommandQueue *)self->host)->GetTimestampFrequency(out);
+}
+static D3D12_DESCRIPTOR_HEAP_DESC *HeapGetDesc(Object *self, D3D12_DESCRIPTOR_HEAP_DESC *ret) {
   *ret = ((ID3D12DescriptorHeap *)self->host)->GetDesc();
   return ret;
 }
-static D3D12_CPU_DESCRIPTOR_HANDLE *HeapCpuStart(D3D12_CPU_DESCRIPTOR_HANDLE *ret, Object *self) {
-  *ret = ((ID3D12DescriptorHeap *)self->host)->GetCPUDescriptorHandleForHeapStart();
-  return ret;
+static SIZE_T STDMETHODCALLTYPE HeapCpuStart(Object *self) {
+  return ((ID3D12DescriptorHeap *)self->host)->GetCPUDescriptorHandleForHeapStart().ptr;
 }
-static D3D12_GPU_DESCRIPTOR_HANDLE *HeapGpuStart(D3D12_GPU_DESCRIPTOR_HANDLE *ret, Object *self) {
-  *ret = ((ID3D12DescriptorHeap *)self->host)->GetGPUDescriptorHandleForHeapStart();
-  return ret;
+static UINT64 STDMETHODCALLTYPE HeapGpuStart(Object *self) {
+  return ((ID3D12DescriptorHeap *)self->host)->GetGPUDescriptorHandleForHeapStart().ptr;
 }
 ```
 
@@ -504,8 +523,11 @@ static void BuildAll() {
   device.vtable[26] = (void *)&GetCustomHeapProperties;
   device.vtable[36] = (void *)&CreateFence;
 
-  Build(queue, D3D12CommandQueueNames, {3, 4, 6, 16, 17});   // + GetTimestampFrequency, GetClockCalibration
-  queue.vtable[18] = (void *)&QueueGetDesc;
+  Build(queue, D3D12CommandQueueNames, {3, 4, 6});
+  queue.vtable[16] = (void *)&QueueSignal;
+  queue.vtable[17] = (void *)&QueueWait;
+  queue.vtable[18] = (void *)&QueueTimestampFrequency;
+  queue.vtable[28] = (void *)&QueueGetDesc;
 
   Build(allocator, D3D12CommandAllocatorNames, {3, 4, 6, 8});   // + Reset
 
@@ -700,7 +722,7 @@ The object it returns is the **console command list**: the one the title records
 
 ## Part 9: Tests
 
-The tests call the device exactly as the title does: through the export `HleFind` gives the binder, and then by slot. Struct-returning slots are called through a **plain function pointer** type, which is the title's convention (Part 2).
+The tests call the device exactly as the title does: through the export `HleFind` gives the binder, and then by slot. The device's struct-returning slots are called through a **plain function pointer** type, and `GetDesc` with the object then the result pointer: the title's two conventions (Part 2).
 
 Create `WolfhoundTests/GpuTests.cpp` and add it to `WolfhoundTests.vcxproj`:
 
@@ -758,8 +780,9 @@ TEST_CLASS(LabGpu01Device) {
     using CreateX = HRESULT(STDMETHODCALLTYPE *)(void *, const QueueDescX *, REFIID, void **);
     void *queue = nullptr;
     Assert::AreEqual(S_OK, Slot<CreateX>(device, 48)(device, &desc, __uuidof(ID3D12CommandQueue), &queue));
-    using GetDesc = D3D12_COMMAND_QUEUE_DESC(STDMETHODCALLTYPE *)(void *);
-    D3D12_COMMAND_QUEUE_DESC back = Slot<GetDesc>(queue, 18)(queue);
+    using GetDesc = D3D12_COMMAND_QUEUE_DESC *(STDMETHODCALLTYPE *)(void *, D3D12_COMMAND_QUEUE_DESC *);
+    D3D12_COMMAND_QUEUE_DESC back = {};
+    Slot<GetDesc>(queue, 28)(queue, &back);
     Assert::AreEqual(int(D3D12_COMMAND_LIST_TYPE_COMPUTE), int(back.Type));
     Release(queue);
     Release(device);
@@ -804,7 +827,7 @@ TEST_CLASS(LabGpu01Device) {
 }  // namespace WolfhoundTests
 ```
 
-`StructsComeBackThroughTheFirstArgument` is the one that would catch a mistake in Part 2. Declared as a plain function returning `D3D12_HEAP_PROPERTIES`, the compiler passes the result pointer in `rcx`, exactly as the title's code does. If your adapter took `self` first, the test would crash or read garbage.
+`StructsComeBackThroughTheFirstArgument` is the one that would catch a mistake in Part 2. Declared as a plain function returning `D3D12_HEAP_PROPERTIES`, the compiler passes the result pointer in `rcx`, exactly as the title's code does. If your adapter took `self` first, the test would crash or read garbage. `TheConsolesQueueCreation` checks the other shape: `GetDesc` gets the queue first and the buffer second.
 
 `FencesForwardToTheHost` is the forwarding thunk's test: `GetCompletedValue` and `Signal` go straight to the host fence.
 
@@ -826,7 +849,7 @@ TEST_CLASS(LabGpu01Device) {
 
 - [ ] the title gets its device from `D3D12XboxCreateDevice`, and the log shows `[pass] D3D12XboxCreateDevice(ID3D12Device)`;
 - [ ] unwritten slots log their name and arguments and refuse;
-- [ ] struct-returning methods take the result pointer first;
+- [ ] the device's struct-returning methods take the result pointer first, `GetDesc` takes the object first;
 - [ ] the title makes its direct queue and four compute queues, and stops at device slot 73;
 - [ ] all 6 `LabGpu01` tests pass, with every earlier test.
 
