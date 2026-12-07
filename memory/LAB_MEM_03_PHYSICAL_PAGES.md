@@ -192,6 +192,7 @@ struct Slice {
   HANDLE section;
   ULONG64 offset;   // in the section, a multiple of 64 KiB
   uint8_t *ours;    // the page through our own view of the section
+  bool committed;   // false until first mapped or written, in a section that couldn't be committed whole
 };
 static std::unordered_map<ULONG_PTR, Slice> g_pages;   // page number -> slice
 static ULONG_PTR g_nextPage = 0x100000;                // numbers we hand out; 0 means "none"
@@ -208,12 +209,48 @@ constexpr SIZE_T PAGE = 64 * 1024;
 
 ### Allocate and free
 
+A title can ask for a lot at once: this one allocates 99,776 pages, 6.1 GiB, in one call. Committing that in one piece needs that much free commit (RAM plus page file, less what's in use) on the host, and a busy machine may not have it. So try to commit the section whole, and if Windows refuses, **reserve** it instead and commit each page the first time it's mapped or written. A page committed through one view of a section is committed for every view, so commit through our own view, once per page:
+
 ```cpp
+// A page of a section that couldn't be committed whole is committed the
+// first time it's mapped or written, through our view: a page committed
+// through one view is committed for all of them. Caller holds g_physical.
+static bool Commit(Slice &slice) {
+  if (slice.committed) return true;
+  if (VirtualAlloc(slice.ours, PAGE, MEM_COMMIT, PAGE_READWRITE)) {
+    slice.committed = true;
+    return true;
+  }
+  DWORD error = GetLastError();
+  static bool said;
+  if (!said) {
+    said = true;
+    MEMORYSTATUSEX m = {sizeof m};
+    GlobalMemoryStatusEx(&m);
+    fprintf(stderr,
+            "[fail] committing physical pages -> error %lu: %llu MiB of %llu MiB of commit in use. "
+            "Close other applications or grow the page file.\n",
+            error, (m.ullTotalPageFile - m.ullAvailPageFile) >> 20, m.ullTotalPageFile >> 20);
+  }
+  return false;
+}
+
 // XMemAllocatePhysicalPages(flags, count, pages): *count in and out.
 static BOOL WINAPI XMemAllocatePhysicalPages(ULONG64 flags, SIZE_T *count, ULONG_PTR *pages) {
   ULONG64 bytes = ULONG64(*count) * PAGE;
   HANDLE s = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT,
                                 DWORD(bytes >> 32), DWORD(bytes), nullptr);
+  bool whole = s != nullptr;
+  if (!s) {
+    // the host's commit can't take the whole section at once: reserve it,
+    // and commit each page when it's first mapped or written
+    s = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
+                           DWORD(bytes >> 32), DWORD(bytes), nullptr);
+    if (s) {
+      fprintf(stderr, "[warn] XMemAllocatePhysicalPages(count %zu): %llu MiB can't be committed at once; "
+              "pages are committed as they're mapped\n", *count, (unsigned long long)(bytes >> 20));
+    }
+  }
   if (!s) {
     *count = 0;
     return FALSE;
@@ -223,7 +260,9 @@ static BOOL WINAPI XMemAllocatePhysicalPages(ULONG64 flags, SIZE_T *count, ULONG
   for (SIZE_T i = 0; i < *count; i++) {
     pages[i] = g_nextPage;
     g_nextPage += FRAMES;
-    g_pages[pages[i]] = {s, ULONG64(i) * PAGE, ours + i * PAGE};
+    Slice &slice = g_pages[pages[i]];
+    slice = {s, ULONG64(i) * PAGE, ours + i * PAGE};
+    slice.committed = whole;
   }
   return TRUE;
 }
@@ -238,7 +277,7 @@ static BOOL WINAPI XMemFreePhysicalPages(SIZE_T count, const ULONG_PTR *pages) {
 ```
 
 Notes:
-- **`SEC_COMMIT`** charges the commit up front, like the console, where allocated physical pages are real memory. It's still lazily backed by RAM (lab 01, Part 2).
+- **`SEC_COMMIT`** charges the commit up front, like the console, where allocated physical pages are real memory. It's still lazily backed by RAM (lab 01, Part 2). **`SEC_RESERVE`** charges nothing until a page is committed; a reserved page that's touched before it's committed is an access violation, which is why every way into a page (`XMemMapPhysicalPages` here, `PageBytes` in lab 11) commits it first.
 - **All or nothing:** if the section can't be created, report zero pages. A partial allocation the title didn't expect is worse than a clean failure.
 - **Freeing doesn't release the section.** A section can only go when all of its pages are free *and* unmapped. Tracking that adds a reference count per section. Leave it as a known shortcut, written down in a comment so you find it again when memory use matters.
 
@@ -308,6 +347,7 @@ static void *WINAPI XMemMapPhysicalPages(void *address, SIZE_T n, const ULONG_PT
       if (next.section != first.section || next.offset != first.offset + run * PAGE) break;
       run++;
     }
+    for (SIZE_T k = 0; k < run; k++) Commit(g_pages[pages[i + k]]);
     auto *at = (uint8_t *)(base + i * PAGE);
     ExactPlaceholder(at, run * PAGE);
     MapViewOfFile3(first.section, GetCurrentProcess(), at, first.offset, run * PAGE,

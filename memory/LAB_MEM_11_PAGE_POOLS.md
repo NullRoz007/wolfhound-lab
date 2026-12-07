@@ -166,6 +166,7 @@ struct Slice {
   HANDLE section;
   ULONG64 offset;
   uint8_t *ours;
+  bool committed;
   std::vector<uint8_t *> at;   // where the title has it mapped (usually one place, or none)
 };
 ```
@@ -284,11 +285,12 @@ uint8_t *PageBytes(ULONG_PTR page);   // implemented in Xmem.cpp (lab 03's `ours
 void PageWritten(ULONG_PTR page);     // every place the title maps it is marked
 
 // Xmem.cpp
-// Our own view of a page; null: no such page.
+// Our own view of a page, committed (lab 03); null: no such page, or no commit for it.
 uint8_t *Memory::PageBytes(ULONG_PTR page) {
   std::lock_guard<std::mutex> hold(g_physical);
   auto it = g_pages.find(page);
-  return it == g_pages.end() ? nullptr : it->second.ours;
+  if (it == g_pages.end() || !Commit(it->second)) return nullptr;
+  return it->second.ours;
 }
 
 void Memory::PageWritten(ULONG_PTR page) {

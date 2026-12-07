@@ -6,6 +6,64 @@ Each entry says which lab changed, what was wrong, how it shows, and what to cha
 
 ---
 
+## Since milestone 2
+
+### Physical pages are committed when they're mapped, if they can't be committed at once
+
+**Labs:** Memory lab 03 (*Physical pages*), Part 3; memory lab 11 (*Page pools*), Part 4.
+
+**What was wrong:** `XMemAllocatePhysicalPages` committed each allocation as one section (`SEC_COMMIT`), and failed when the host couldn't commit it all at once. This title allocates 99,776 pages, 6.1 GiB, in one call; on a machine with less free commit than that (RAM plus page file, less what's in use), the allocation failed.
+
+**How it shows:** `[fail] XMemAllocatePhysicalPages(flags 0x380, count 99776, ...)`, and the title stops on its own check soon after. Whether it happens depends on what else the machine is running.
+
+**Change:** if the section can't be committed whole, reserve it (`SEC_RESERVE`) and commit each page the first time it's mapped, or its bytes are asked for through `PageBytes`. Each page remembers whether it's committed.
+
+Before:
+
+```cpp
+  HANDLE s = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT,
+                                DWORD(bytes >> 32), DWORD(bytes), nullptr);
+  if (!s) {
+    *count = 0;
+    return FALSE;
+  }
+  ...
+    g_pages[pages[i]] = {s, ULONG64(i) * PAGE, ours + i * PAGE};
+```
+
+After:
+
+```cpp
+  HANDLE s = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT,
+                                DWORD(bytes >> 32), DWORD(bytes), nullptr);
+  bool whole = s != nullptr;
+  if (!s) {
+    // the host's commit can't take the whole section at once: reserve it,
+    // and commit each page when it's first mapped or written
+    s = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE,
+                           DWORD(bytes >> 32), DWORD(bytes), nullptr);
+    ...
+  }
+  ...
+    Slice &slice = g_pages[pages[i]];
+    slice = {s, ULONG64(i) * PAGE, ours + i * PAGE};
+    slice.committed = whole;
+```
+
+with a `bool committed` at the end of `Slice`, a `Commit(slice)` helper (lab 03 gives it), and a commit before every way into a page:
+
+```cpp
+    // XMemMapPhysicalPages, before mapping a run
+    for (SIZE_T k = 0; k < run; k++) Commit(g_pages[pages[i + k]]);
+
+    // PageBytes
+  if (it == g_pages.end() || !Commit(it->second)) return nullptr;
+```
+
+A page committed through one view of a section is committed for every view, so committing through our own view is enough.
+
+---
+
 ## Since milestone 1
 
 ### Physical page numbers count 4 KiB frames

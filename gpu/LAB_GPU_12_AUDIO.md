@@ -491,7 +491,7 @@ And then the frame loop runs:
 
 **That's milestone 2**: the title runs its frame loop and presents to its window through a host swap chain, thousands of frames with no stop, every draw and dispatch answered. The window is black at this stage, which is what the title draws there: nothing is wrong with present. The draws are waiting for shaders, the next milestone.
 
-> **If the title stops early, in `XMemAllocatePhysicalPages`.** At start-up the title allocates 99,776 physical pages, a 6.1 GiB section, committed in one piece (memory lab 03). If your machine's free commit (RAM plus page file, less what's in use) is below what the title needs in all, that allocation fails and the title stops on its own check soon after. Close what you can, or grow the page file.
+> **On a busy machine.** At start-up the title allocates 99,776 physical pages, 6.1 GiB. If the host can't commit that at once, memory lab 03 reserves the section and commits pages as they're mapped, and the log says so with a `[warn]` line. If even a single page can't be committed, the `[fail]` line says how much commit is in use: close what you can, or grow the page file.
 
 ---
 
