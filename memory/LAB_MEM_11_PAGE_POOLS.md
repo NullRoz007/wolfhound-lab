@@ -259,14 +259,21 @@ void Memory::AliasesWritten(const void *a) {
 }
 ```
 
-And in the fault handler (lab 06's `OnFault`), **after** releasing the region's lock:
+And in the fault handler (lab 06's `OnFault`), **after** releasing the region's lock. The handler now touches and checks in a loop: a submission can upload the block and protect it again (`B_RO`, Part 3) between the touch and the check, and a few tries get past that:
 
 ```cpp
-  AcquireSRWLockExclusive(&r->lock);
-  uint8_t before = r->block[r->BlockOf(a)];
-  TouchBlock(*r, r->BlockOf(a), write);
-  ReleaseSRWLockExclusive(&r->lock);
-  if (write && (before & B_VIEW)) AliasesWritten(a);
+  for (int attempt = 0; attempt < 4; attempt++) {
+    AcquireSRWLockExclusive(&r->lock);
+    uint8_t before = r->block[r->BlockOf(a)];
+    TouchBlock(*r, r->BlockOf(a), write);
+    ReleaseSRWLockExclusive(&r->lock);
+    if (write && (before & B_VIEW)) AliasesWritten(a);
+    MEMORY_BASIC_INFORMATION mi;
+    VirtualQuery(a, &mi, sizeof(mi));
+    if (mi.State != MEM_COMMIT) return EXCEPTION_CONTINUE_SEARCH;
+    if (mi.Protect == PAGE_READWRITE || (!write && mi.Protect == PAGE_READONLY)) return EXCEPTION_CONTINUE_EXECUTION;
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
 ```
 
 **Why after releasing?** `AliasesWritten` takes `g_physical`, and the order is `g_physical` → region. Taking `g_physical` while holding a region lock would be the reverse, and could deadlock against `XMemMapPhysicalPages` on another thread. It also takes *other* regions' locks, and holding two region locks at once in an arbitrary order is a deadlock waiting to happen too.

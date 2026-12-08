@@ -8,6 +8,47 @@ Each entry says which lab changed, what was wrong, how it shows, and what to cha
 
 ## Since milestone 2
 
+### The fault handler tries again when a submission re-protects the block
+
+**Lab:** Memory lab 11 (*Page pools*), the fault handler's alias step.
+
+**What was wrong:** `OnFault` touched the faulting block, released the region's lock, then checked the page's protection, and gave up if the access still wasn't allowed. In between, a submission on another thread could upload the block (the write had marked it dirty) and protect it read-only again (`B_RO` on a page view). The check then saw a read-only page, decided the fault wasn't its to fix, and passed it on.
+
+**How it shows:** only once something puts page views in mirrors, which the shader labs' draws are the first to do. The title stops a few seconds in on a write in a page view, `access violation: write of ...`; a log line in `OnFault` shows the block's flags as `B_RO | B_VIEW` before and after the touch.
+
+**Change:** touch and check in a loop, up to four times, while the page is committed.
+
+Before:
+
+```cpp
+  AcquireSRWLockExclusive(&r->lock);
+  uint8_t before = r->block[r->BlockOf(a)];
+  TouchBlock(*r, r->BlockOf(a), write);
+  ReleaseSRWLockExclusive(&r->lock);
+  if (write && (before & B_VIEW)) AliasesWritten(a);
+  MEMORY_BASIC_INFORMATION mi;
+  VirtualQuery(a, &mi, sizeof(mi));
+  bool allowed = mi.State == MEM_COMMIT && (mi.Protect == PAGE_READWRITE || (!write && mi.Protect == PAGE_READONLY));
+  return allowed ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+```
+
+After:
+
+```cpp
+  for (int attempt = 0; attempt < 4; attempt++) {
+    AcquireSRWLockExclusive(&r->lock);
+    uint8_t before = r->block[r->BlockOf(a)];
+    TouchBlock(*r, r->BlockOf(a), write);
+    ReleaseSRWLockExclusive(&r->lock);
+    if (write && (before & B_VIEW)) AliasesWritten(a);
+    MEMORY_BASIC_INFORMATION mi;
+    VirtualQuery(a, &mi, sizeof(mi));
+    if (mi.State != MEM_COMMIT) return EXCEPTION_CONTINUE_SEARCH;
+    if (mi.Protect == PAGE_READWRITE || (!write && mi.Protect == PAGE_READONLY)) return EXCEPTION_CONTINUE_EXECUTION;
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+```
+
 ### Physical pages are committed when they're mapped, if they can't be committed at once
 
 **Labs:** Memory lab 03 (*Physical pages*), Part 3; memory lab 11 (*Page pools*), Part 4.

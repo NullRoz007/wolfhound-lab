@@ -7,7 +7,7 @@ These labs build Wolfhound's **GPU layer**: the console's graphics API, D3D12.X,
 | Loader | Map the title, bind its imports, start it | done: the loader labs |
 | HLE runtime | The console-only APIs: memory, files, DirectStorage, XGame, XUser, XAsync... | partly done: the memory and DirectStorage labs. DS lab 08's census lists what's left |
 | **GPU layer** | D3D12.X objects and command lists, on host D3D12 | **these labs** |
-| Shader recompiler | The console GPU's shader code, translated to DXIL | the next milestone: until then, pipelines are accepted and not run, and draws are counted and skipped (labs 07 and 09) |
+| Shader recompiler | The console GPU's shader code, translated to DXIL | the shader labs, after these: until then, pipelines are accepted and not run, and draws are counted and skipped (labs 07 and 09) |
 
 The memory labs already built the part of the GPU layer that's hardest to get right: how title memory reaches the GPU (mirrors, uploads, GPU writes coming back). These labs build the API on top of it.
 
@@ -118,7 +118,7 @@ Forwarding is a shortcut for slots whose console method is the desktop's, exactl
 | 11 | [The shader hunt](LAB_GPU_11_SHADER_HUNT.md) | A stop traced through the debugger to its cause in an earlier lab; the page-number check | ½ day |
 | 12 | [The audio hardware, enough to carry on](LAB_GPU_12_AUDIO.md) | The APU heap, context arrays and the coprocessor; milestone 2 | 1 day |
 
-Each lab ends with the title's next stop, as DS labs 08 and 09 did. Lab 12 ends at **milestone 2**: the title runs its frame loop and presents to its window, thousands of frames with no stop. The next milestone runs its shaders.
+Each lab ends with the title's next stop, as DS labs 08 and 09 did. Lab 12 ends at **milestone 2**: the title runs its frame loop and presents to its window, thousands of frames with no stop. The shader labs run its shaders, to milestone 3.
 
 ---
 

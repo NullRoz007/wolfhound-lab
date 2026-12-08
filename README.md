@@ -1,8 +1,8 @@
 # Wolfhound labs
 
-Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, the console's DirectStorage, which the title loads its data through, and the GPU layer, which turns the console's D3D12.X into the PC's D3D12. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
+Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, the console's DirectStorage, which the title loads its data through, the GPU layer, which turns the console's D3D12.X into the PC's D3D12, and the shader translator, which runs the console GPU's programs on the PC's. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
 
-Work through the sections in order: loader, memory, DirectStorage, then GPU.
+Work through the sections in order: loader, memory, DirectStorage, GPU, then shaders.
 
 ## 1. Loader
 
@@ -73,6 +73,20 @@ The title's next blocker once DirectStorage lab 09 is done: it creates its D3D12
 | 10 | [Present, the display, and the frame loop](gpu/LAB_GPU_10_PRESENT.md) | 1 day |
 | 11 | [The shader hunt](gpu/LAB_GPU_11_SHADER_HUNT.md) | ½ day |
 | 12 | [The audio hardware, enough to carry on](gpu/LAB_GPU_12_AUDIO.md) | 1 day |
+
+## 5. Shaders
+
+The title's next step once GPU lab 12 is done: its draws are counted and skipped until its shaders run. Start with the [roadmap](shaders/LAB_SH_00_ROADMAP.md).
+
+| # | Lab | Time |
+|---|---|---|
+| 00 | [Roadmap and glossary](shaders/LAB_SH_00_ROADMAP.md) | — |
+| 01 | [Where the shaders are](shaders/LAB_SH_01_CONTAINERS.md) | 1 day |
+| 02 | [Decoding with AMD's specification](shaders/LAB_SH_02_DECODING.md) | 1 day |
+| 03 | [What the first screen needs](shaders/LAB_SH_03_FIRST_SCREEN.md) | ½–1 day |
+| 04 | [The translator](shaders/LAB_SH_04_TRANSLATOR.md) | 2–3 days |
+| 05 | [Draws on the host](shaders/LAB_SH_05_DRAWS.md) | 2 days |
+| 06 | [The first picture](shaders/LAB_SH_06_FIRST_PICTURE.md) | 1 day |
 
 ## Reference
 
