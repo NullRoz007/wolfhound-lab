@@ -6,6 +6,20 @@ Each entry says which lab changed, what was wrong, how it shows, and what to cha
 
 ---
 
+## Since milestone 4
+
+### Where `ClassFor` and `Wrap` go
+
+**Lab:** GPU lab 02 (*Console objects, command lists and the frame clock*), Part 1.
+
+**What was wrong:** Part 1 gives `ClassFor` and `Wrap`, and `Wrap` compares the class it finds with `&device`, `&list` and `&fence`, which Parts 2, 4 and 5 define. The lab didn't say where in the file the two functions go, and in the order the lab gives them they come before those classes.
+
+**How it shows:** `error C2065: 'list': undeclared identifier` (and the same for `fence`, or `device`) on the line `if(!c || c == &device || c == &list || c == &fence) {`.
+
+**Change:** put `ClassFor` and `Wrap` at the end of `D3D12X.cpp`, after `BuildAll` and `classes[]`. The code itself doesn't change. Until a part has made its class, leave that class's comparison out, and add it with the class.
+
+---
+
 ## Since milestone 3
 
 ### The stage interface: four wide, the hardware's channels, packed rows

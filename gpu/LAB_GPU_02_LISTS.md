@@ -215,6 +215,8 @@ void *Wrap(REFIID riid, IUnknown *host) {
 
 `Wrap` refuses the device, lists and fences: those aren't wrappers around a host object of the same interface, and each is made by its own creator below. Later labs add their own classes to that list.
 
+**Where `ClassFor` and `Wrap` go:** at the end of `D3D12X.cpp`, after `BuildAll` and `classes[]`. They name the classes (`device`, `list`, `fence`) that Parts 2, 4 and 5 define further down, and C++ needs a name declared before it's used: written here, before those parts, the compiler stops with `'list': undeclared identifier`. Until a part has made its class, leave that comparison out, and add it with the class.
+
 `Release` asks the class how to destroy, since only it knows what its fields own:
 
 ```cpp
