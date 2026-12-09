@@ -495,9 +495,17 @@ static bool Walk(const Layout &l, const uint8_t *from, uint8_t *to, bool detile,
   bool threeD = l.desc.dimension == Dimension::Tex3d;
   if(threeD ? slice != 0 : slice >= l.slices) return false;
   uint32_t n = l.desc.elementBytes;
+  // linear: a row's elements are together, so a row at a time
+  bool linear = l.pattern[0].empty();
   for(uint32_t z = 0; z < m.depth; z++) {
     for(uint32_t y = 0; y < m.height; y++) {
       size_t row = z * depthPitch + y * rowPitch;
+      if(linear) {
+        uint64_t t = l.Offset(mip, 0, y, threeD ? z : slice);
+        if(detile) memcpy(to + row, from + t, size_t(m.width) * n);
+        else memcpy(to + t, from + row, size_t(m.width) * n);
+        continue;
+      }
       for(uint32_t x = 0; x < m.width; x++) {
         uint64_t t = l.Offset(mip, x, y, threeD ? z : slice);
         if(detile) memcpy(to + row + size_t(x) * n, from + t, n);

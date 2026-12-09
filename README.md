@@ -1,8 +1,8 @@
 # Wolfhound labs
 
-Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, the console's DirectStorage, which the title loads its data through, the GPU layer, which turns the console's D3D12.X into the PC's D3D12, and the shader translator, which runs the console GPU's programs on the PC's. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
+Step-by-step labs for building Wolfhound: a loader that maps a console title on Windows, the memory system that shares its memory with a PC GPU, the console's DirectStorage, which the title loads its data through, the GPU layer, which turns the console's D3D12.X into the PC's D3D12, the shader translator, which runs the console GPU's programs on the PC's, and the runtime, input and rendering that take the title through its first-run screens. Each lab explains the idea, gives the code with the reasoning behind it, and ends with tests and a "Done when" list.
 
-Work through the sections in order: loader, memory, DirectStorage, GPU, then shaders.
+Work through the sections in order: loader, memory, DirectStorage, GPU, shaders, then first run.
 
 ## 1. Loader
 
@@ -87,6 +87,21 @@ The title's next step once GPU lab 12 is done: its draws are counted and skipped
 | 04 | [The translator](shaders/LAB_SH_04_TRANSLATOR.md) | 2–3 days |
 | 05 | [Draws on the host](shaders/LAB_SH_05_DRAWS.md) | 2 days |
 | 06 | [The first picture](shaders/LAB_SH_06_FIRST_PICTURE.md) | 1 day |
+
+## 6. First run
+
+The title's next step once shader lab 06 is done: it waits at its start-up screen for a user and a controller. Start with the [roadmap](firstrun/LAB_FR_00_ROADMAP.md).
+
+| # | Lab | Time |
+|---|---|---|
+| 00 | [Roadmap and glossary](firstrun/LAB_FR_00_ROADMAP.md) | — |
+| 01 | [A user without the gaming services](firstrun/LAB_FR_01_RUNTIME.md) | 1 day |
+| 02 | [GameInput](firstrun/LAB_FR_02_GAMEINPUT.md) | 1 day |
+| 03 | [Textures from title memory](firstrun/LAB_FR_03_TEXTURES.md) | 1–1½ days |
+| 04 | [Samplers from the heap](firstrun/LAB_FR_04_SAMPLERS.md) | ½–1 day |
+| 05 | [Compute](firstrun/LAB_FR_05_COMPUTE.md) | 1½ days |
+| 06 | [Page pools on the GPU's side](firstrun/LAB_FR_06_PAGE_POOLS.md) | 1 day |
+| 07 | [The first-run screens](firstrun/LAB_FR_07_FIRST_RUN.md) | 1 day |
 
 ## Reference
 

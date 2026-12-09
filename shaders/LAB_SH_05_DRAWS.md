@@ -418,12 +418,8 @@ bool RectList(const Container &vertex, std::vector<uint8_t> *dxil, std::string *
   for(size_t k = 0; k < vertex.outputs.size(); k++) {
     const Element &e = vertex.outputs[k];
     if(e.systemValue) continue;
-    uint32_t lo = 4, hi = 0;
-    for(uint32_t c = 0; c < 4; c++)
-      if((e.mask >> c) & 1) { lo = std::min(lo, c); hi = c; }
-    uint32_t width = lo > hi ? 1 : hi - lo + 1;
     const char *t = e.componentType == 1 ? "uint" : e.componentType == 2 ? "int" : "float";
-    std::string type = width == 1 ? t : std::string(t) + std::to_string(width);
+    std::string type = std::string(t) + "4";   // as the vertex shader declares it
     fields += Format("  %s out%zu : %s%u;\n", type.c_str(), k, e.name.c_str(), e.index);
     make += e.componentType == 3 ? Format("  f.out%zu = a.out%zu + b.out%zu - m.out%zu;\n", k, k, k, k)
                                  : Format("  f.out%zu = m.out%zu;\n", k, k);

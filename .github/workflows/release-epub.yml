@@ -23,6 +23,7 @@ on:
       - "dstorage/**"
       - "gpu/**"
       - "shaders/**"
+      - "firstrun/**"
       - "changes/**"
       - "reference/**"
       - "README.md"

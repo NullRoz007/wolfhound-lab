@@ -211,6 +211,7 @@ bool Decode(const std::vector<uint32_t> &code, std::vector<Instruction> *out, st
       *error = "an instruction past the end";
       return false;
     }
+    ins.raw.assign(code.begin() + at, code.begin() + at + ins.words);
     at += ins.words;
     bool end = ins.name == "S_ENDPGM" || ins.name == "S_CODE_END";
     out->push_back(std::move(ins));

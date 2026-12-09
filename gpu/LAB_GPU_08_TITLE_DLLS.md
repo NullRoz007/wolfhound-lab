@@ -130,7 +130,8 @@ Then `ResolveImport` tries title DLLs after HLE and before Windows:
 
 ```cpp
 uintptr_t PEMapper::ResolveImport(const char *dllName, const char *functionName, WORD ordinal, bool isOrdinal) {
-  if (void *ours = HleFind(dllName, functionName)) {
+  std::string byOrdinal = "#" + std::to_string(ordinal);
+  if (void *ours = HleFind(dllName, isOrdinal ? byOrdinal.c_str() : functionName)) {
     ownCount++; // add `size_t ownCount = 0;` to PEMapper.h
     return reinterpret_cast<uintptr_t>(ours);
   }

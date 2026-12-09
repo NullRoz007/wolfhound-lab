@@ -6,6 +6,202 @@ Each entry says which lab changed, what was wrong, how it shows, and what to cha
 
 ---
 
+## Since milestone 3
+
+### The stage interface: four wide, the hardware's channels, packed rows
+
+**Labs:** Shader lab 04 (*The translator*), parts 6 and 7; shader lab 05 (*Draws on the host*), the rectangle-list shader.
+
+**What was wrong:** the vertex shader's outputs and the pixel shader's inputs were declared as wide as their signatures said, and a channel was placed by its position inside its element. Three things break that, and the title's interface does all three:
+
+- the host packs elements into registers by width *and* interpolation mode, so a `float2` read `noperspective` on one side and declared plainly on the other can pack differently;
+- a pixel shader can read a channel of a parameter that the vertex shader writes but its signature doesn't declare;
+- two elements can share a signature row (`TEXCOORD0` in .xy, `TEXCOORD1` in .zw), and the export picked one element for the whole row.
+
+**How it shows:** pipelines that fail to link (`D3D12 ERROR: ... Signature ... linkage`); HLSL that doesn't compile (`vector element index out of bounds`); and, the quiet one, text drawn with most of its letters missing. The glyph shader reads its atlas coordinates from `TEXCOORD0.zw`, which the old code never wrote: every glyph sampled the atlas's corner.
+
+**Change:** declare every interface element `float4` (`Type(e, 4)`) on both sides and in the rectangle-list shader; read and write the hardware's channel; find a channel's element with `RowElement`.
+
+Before (`Interp`):
+
+```cpp
+    const Element *e = InputRow(in->row);
+    ...
+    uint32_t comp = chan - FirstBit(e->mask);
+    uint32_t width = Width(iface[at].mask);
+    std::string value = width == 1 ? Format("i.in%d", at) : Format("i.in%d[%u]", at, comp);
+    Line(Format("if(EXEC) v%u = asuint(%s);", d, value.c_str()));
+```
+
+After:
+
+```cpp
+    int row = RowElement(c.inputs, in->row, chan & 3);
+    const Element *e = row >= 0 ? &c.inputs[row] : nullptr;
+    ...
+    Line(Format("if(EXEC) v%u = asuint(i.in%d[%u]);", d, at, chan & 3));
+```
+
+Before (`Export`, a parameter):
+
+```cpp
+      int at = -1;
+      for(size_t k = 0; k < c.outputs.size(); k++)
+        if(c.outputs[k].row == vo->row && c.outputs[k].systemValue == 0) at = int(k);
+      if(at < 0) return true;
+      const Element &e = c.outputs[at];
+      uint32_t width = Width(e.mask), firstBit = FirstBit(e.mask);
+      for(uint32_t k = 0; k < width; k++) {
+        uint32_t channel = firstBit + k;
+        if(!((en >> channel) & 1)) continue;
+        if(width == 1) Line(Format("o.out%d = %s;", at, value[channel].c_str()));
+        else Line(Format("o.out%d[%u] = %s;", at, k, value[channel].c_str()));
+      }
+```
+
+After:
+
+```cpp
+      for(uint32_t channel = 0; channel < 4; channel++) {
+        int at = RowElement(c.outputs, vo->row, channel);
+        if(at >= 0 && (en >> channel) & 1) Line(Format("o.out%d[%u] = %s;", at, channel, value[channel].c_str()));
+      }
+```
+
+with `RowElement` beside `Interp`:
+
+```cpp
+  static int RowElement(const std::vector<Element> &sig, uint32_t row, uint32_t channel) {
+    int any = -1;
+    for(size_t k = 0; k < sig.size(); k++) {
+      if(sig[k].row != row || sig[k].systemValue != 0) continue;
+      if((sig[k].mask >> channel) & 1) return int(k);
+      if(any < 0) any = int(k);
+    }
+    return any;
+  }
+```
+
+In the declarations, the vertex shader's `Out` and the pixel shader's `In` use `Type(e, 4)` (the vertex shader's `In`, its vertex inputs, keeps its width). In `RectList`, `std::string type = std::string(t) + "4";`. First-run lab 07's test `APackedRowIsWrittenChannelByChannel` checks it.
+
+### Image addresses listed one by one come from the instruction's words
+
+**Labs:** Shader lab 01 (*Where the shaders are*), `Instruction`; shader lab 02 (*Decoding*), `Decode`; shader lab 04, `Mimg`.
+
+**What was wrong:** an NSA ("non-sequential address") image instruction lists each address VGPR after the first in its own byte, in the dwords after the first two. Lab 04 asked the decoder for fields `ADDR1`, `ADDR2`...; AMD's decoder decodes only the first 64 bits of an instruction, so those fields are never there, and the coordinates came from registers the instruction never named.
+
+**How it shows:** a debug assertion, *vector subscript out of range*, in `Mimg`, or in Release, images sampled at nonsense coordinates.
+
+**Change:** keep every instruction's words, and read the NSA bytes from them; and check an address index before using it.
+
+In `Instruction`: `std::vector<uint32_t> raw;   // its words`. In `Decode`, before `at += ins.words;`:
+
+```cpp
+    ins.raw.assign(code.begin() + at, code.begin() + at + ins.words);
+```
+
+Before (`Mimg`):
+
+```cpp
+    bool nsa = i.encoding.find("NSA") != std::string::npos;
+    for(uint32_t k = 1; k < 13; k++) {
+      std::string f = Format("ADDR%u", k);
+      if(nsa && i.Has(f.c_str())) addr.push_back(uint32_t(i.Get(f.c_str())));
+      else if(!nsa) addr.push_back(first + k);
+    }
+    ...
+    auto a = [&](uint32_t k) { return Format("asfloat(v%u)", addr[k]); };
+```
+
+After:
+
+```cpp
+    bool nsa = i.encoding.find("NSA") != std::string::npos;
+    if(nsa) {
+      for(size_t w = 2; w < i.raw.size(); w++)
+        for(uint32_t b = 0; b < 4; b++) addr.push_back((i.raw[w] >> (8 * b)) & 0xff);
+    } else {
+      for(uint32_t k = 1; k < 13; k++) addr.push_back(first + k);
+    }
+    ...
+    auto a = [&](uint32_t k) {
+      if(k >= addr.size()) {
+        Fail(Format("%s with only %zu address registers", n.c_str(), addr.size()));
+        return std::string("0.0f");
+      }
+      return Format("asfloat(v%u)", addr[k]);
+    };
+```
+
+### `v_nop`
+
+**Lab:** Shader lab 04, the vector instructions.
+
+**What was wrong:** `V_NOP` had no case, so a program with one failed to translate (`V_NOP`).
+
+**Change:** first in the vector instructions, `if(n == "V_NOP") return true;`.
+
+### Imports by ordinal reach the HLE tables
+
+**Labs:** Loader *Step 2: the HLE runtime*; GPU lab 08 (*The title's own DLLs*).
+
+**What was wrong:** `ResolveImport` asked `HleFind` for the function's name, and an import by ordinal has none (`functionName` is null), so no table entry could ever claim one. The title imports `GameInputCreate` from `GameInput.dll` by ordinal 1.
+
+**How it shows:** `[missing] GameInput.dll!#1` in the log, from the stub, and a title that never sees a controller.
+
+**Change:** look an ordinal import up as `"#<ordinal>"`.
+
+Before:
+
+```cpp
+  if (void *ours = HleFind(dllName, functionName)) {
+```
+
+After:
+
+```cpp
+  std::string byOrdinal = "#" + std::to_string(ordinal);
+  if (void *ours = HleFind(dllName, isOrdinal ? byOrdinal.c_str() : functionName)) {
+```
+
+### Depth textures don't ask the host for render targets or UAVs
+
+**Lab:** GPU lab 03 (*Resources over title memory*), `NewResource`.
+
+**What was wrong:** the console allows a texture to be a depth buffer and a render target or UAV at once; the host doesn't, and creating the host texture failed with `E_INVALIDARG`.
+
+**How it shows:** `[fail] host texture (dimension 3, ..., flags 0x...)` for depth formats, and later `a draw runs with an image view without a host texture`.
+
+**Change:** after masking the flags:
+
+```cpp
+    if(host.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+      host.Flags &= ~(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+```
+
+### Linear layouts are copied a row at a time
+
+**Lab:** GPU lab 05 (*The console's texture layouts*), `Walk`.
+
+**What was wrong:** nothing incorrect, but `Walk` asked `Offset` for every texel, even in a linear layout, where a row's texels are together. First-run lab 03 copies textures from title memory every time they change, and the title's menu video changes three linear planes (12 MB) every frame: at a few nanoseconds a texel in a Debug build, that stalls the frame.
+
+**How it shows:** with first-run lab 06 done, the menus slow to a crawl when the video starts; a stack dump shows the submission thread in `Gfx10::Layout::Offset` under `Refresh`.
+
+**Change:** in `Walk`, before the texel loop:
+
+```cpp
+  bool linear = l.pattern[0].empty();
+  ...
+      if(linear) {
+        uint64_t t = l.Offset(mip, 0, y, threeD ? z : slice);
+        if(detile) memcpy(to + row, from + t, size_t(m.width) * n);
+        else memcpy(to + t, from + row, size_t(m.width) * n);
+        continue;
+      }
+```
+
+---
+
 ## Since milestone 2
 
 ### The fault handler tries again when a submission re-protects the block

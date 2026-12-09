@@ -247,6 +247,7 @@ Each generic instruction becomes a block that declares its sources, computes, an
       Line(Format("if(EXEC) v%u = %s ? %s : %s;", uint32_t(i.Get("VDST")), mask.c_str(), b.c_str(), a.c_str()));
       return true;
     }
+    if(n == "V_NOP") return true;
     if(n == "V_READFIRSTLANE_B32") {
       Line(Format("%s = WaveReadLaneFirst(%s);", SDst(uint32_t(i.Get("VDST"))).c_str(), Src(srcs[0], i).c_str()));
       return true;
@@ -784,18 +785,27 @@ Image instructions take an image descriptor (8 dwords) and, to sample, a sampler
     std::vector<uint32_t> addr;
     uint32_t first = uint32_t(i.Get("VADDR"));
     addr.push_back(first);
+    // NSA ("non-sequential address"): the address VGPRs after the first are
+    // listed one byte each in the dwords after the first two.
     bool nsa = i.encoding.find("NSA") != std::string::npos;
-    for(uint32_t k = 1; k < 13; k++) {
-      std::string f = Format("ADDR%u", k);
-      if(nsa && i.Has(f.c_str())) addr.push_back(uint32_t(i.Get(f.c_str())));
-      else if(!nsa) addr.push_back(first + k);
+    if(nsa) {
+      for(size_t w = 2; w < i.raw.size(); w++)
+        for(uint32_t b = 0; b < 4; b++) addr.push_back((i.raw[w] >> (8 * b)) & 0xff);
+    } else {
+      for(uint32_t k = 1; k < 13; k++) addr.push_back(first + k);
     }
     static const uint32_t coords[] = {1, 2, 3, 3, 2, 3, 2, 3};
     static const char *types[] = {"Texture1D", "Texture2D", "Texture3D", "TextureCube", "Texture1DArray",
                                   "Texture2DArray", "Texture2DMS", "Texture2DMSArray"};
     (void)types;
     uint32_t nc = coords[dim & 7];
-    auto a = [&](uint32_t k) { return Format("asfloat(v%u)", addr[k]); };
+    auto a = [&](uint32_t k) {
+      if(k >= addr.size()) {
+        Fail(Format("%s with only %zu address registers", n.c_str(), addr.size()));
+        return std::string("0.0f");
+      }
+      return Format("asfloat(v%u)", addr[k]);
+    };
     auto vec = [&](uint32_t from, uint32_t count) {
       std::string s = count == 1 ? "" : Format("float%u(", count);
       for(uint32_t k = 0; k < count; k++) s += (k ? ", " : "") + a(from + k);
@@ -900,27 +910,45 @@ In a pixel shader, plain `image_sample` becomes `Sample`, which uses derivatives
 **Pixel inputs.** `v_interp_p1_f32` and `v_interp_p2_f32` compute an attribute from barycentrics in two steps; the host's rasterizer has done all that, so both become a read of the interpolated input, and `v_interp_mov_f32` (a vertex's value) the same with `nointerpolation`:
 
 ```cpp
+  // The element of a signature row that holds `channel`: rows can pack
+  // several elements (TEXCOORD0 in .xy, TEXCOORD1 in .zw).
+  static int RowElement(const std::vector<Element> &sig, uint32_t row, uint32_t channel) {
+    int any = -1;
+    for(size_t k = 0; k < sig.size(); k++) {
+      if(sig[k].row != row || sig[k].systemValue != 0) continue;
+      if((sig[k].mask >> channel) & 1) return int(k);
+      if(any < 0) any = int(k);
+    }
+    return any;
+  }
+
   bool Interp(const Instruction &i) {
     uint32_t attr = uint32_t(i.Get("ATTR")), chan = uint32_t(i.Get("ATTRCHAN")), d = uint32_t(i.Get("VDST"));
     const PsInput *in = nullptr;
     for(auto &x : p.psInputs) if(x.attr == attr) in = &x;
     if(!in) return Fail(Format("v_interp of attribute %u, which no input names", attr));
-    const Element *e = InputRow(in->row);
+    int row = RowElement(c.inputs, in->row, chan & 3);
+    const Element *e = row >= 0 ? &c.inputs[row] : nullptr;
     if(!e) return Fail(Format("v_interp of row %u, not in the input signature", in->row));
     int at = -1;
     auto &iface = Interface();
     for(size_t k = 0; k < iface.size(); k++)
       if(iface[k].name == e->name && iface[k].index == e->index) at = int(k);
     if(at < 0) return Fail("a pixel input " + Semantic(*e) + " the vertex shader doesn't write");
-    uint32_t comp = chan - FirstBit(e->mask);
-    uint32_t width = Width(iface[at].mask);
-    std::string value = width == 1 ? Format("i.in%d", at) : Format("i.in%d[%u]", at, comp);
-    Line(Format("if(EXEC) v%u = asuint(%s);", d, value.c_str()));
+    // channels as the hardware has them: channel n of the parameter the
+    // vertex shader exported, whatever its signature declares
+    Line(Format("if(EXEC) v%u = asuint(i.in%d[%u]);", d, at, chan & 3));
     return true;
   }
 ```
 
 A pixel shader's inputs must match the vertex shader's outputs exactly for the host to link them, so a pixel shader is translated **with its vertex shader's container**, and declares the vertex shader's outputs as its inputs.
+
+Three things about that interface are easy to get wrong, and the title gets all three:
+
+- **Width.** The host links a signature by register, and packs elements into registers by their declared width and their interpolation mode. A vertex shader that declares `TEXCOORD3` as `float2` and a pixel shader that reads it `noperspective` can pack differently, and the pipeline fails to link. So every element is declared `float4` on both sides (part 7), which packs one to a register whatever the mode.
+- **Channels.** The hardware moves parameters, not elements: `exp param3` writes channels x, y, z, w of parameter 3, and `v_interp` reads channel n of an attribute. A pixel shader may read a channel the vertex shader's *signature* doesn't declare but its code writes. So both sides use the hardware's channel number, not a position within the element.
+- **Packed rows.** Two elements can share a row: `TEXCOORD0` in .xy and `TEXCOORD1` in .zw of row 0. A row then names two elements, and which one a channel belongs to depends on the channel: that's `RowElement`.
 
 **Exports.** `exp pos0` is `SV_Position`; `exp param<n>` is the output the stage data names; `exp mrt<n>` is `SV_Target<n>`, after lab 01's patch has made it full 32-bit floats; a pixel whose lane is off is discarded:
 
@@ -967,17 +995,9 @@ A pixel shader's inputs must match the vertex shader's outputs exactly for the h
       const VsOutput *vo = nullptr;
       for(auto &x : p.vsOutputs) if(x.param == param) vo = &x;
       if(!vo) return true;   // nothing reads it
-      int at = -1;
-      for(size_t k = 0; k < c.outputs.size(); k++)
-        if(c.outputs[k].row == vo->row && c.outputs[k].systemValue == 0) at = int(k);
-      if(at < 0) return true;
-      const Element &e = c.outputs[at];
-      uint32_t width = Width(e.mask), firstBit = FirstBit(e.mask);
-      for(uint32_t k = 0; k < width; k++) {
-        uint32_t channel = firstBit + k;
-        if(!((en >> channel) & 1)) continue;
-        if(width == 1) Line(Format("o.out%d = %s;", at, value[channel].c_str()));
-        else Line(Format("o.out%d[%u] = %s;", at, k, value[channel].c_str()));
+      for(uint32_t channel = 0; channel < 4; channel++) {
+        int at = RowElement(c.outputs, vo->row, channel);
+        if(at >= 0 && (en >> channel) & 1) Line(Format("o.out%d[%u] = %s;", at, channel, value[channel].c_str()));
       }
       return true;
     }
@@ -1138,7 +1158,7 @@ bool cmp_class(float f, uint m) {
       for(size_t k = 0; k < c.outputs.size(); k++) {
         const Element &e = c.outputs[k];
         if(e.systemValue) continue;
-        h += Format("  %s out%zu : %s;\n", Type(e, Width(e.mask)).c_str(), k, Semantic(e).c_str());
+        h += Format("  %s out%zu : %s;\n", Type(e, 4).c_str(), k, Semantic(e).c_str());
       }
       h += "};\nvoid main(In i, out Out o) {\n  o = (Out)0;\n";
     } else {
@@ -1153,7 +1173,7 @@ bool cmp_class(float f, uint m) {
           if(pe && pe->name == e.name && pe->index == e.index) mode = (x.flags & 1) ? "nointerpolation " : (x.flags & 2) ? "noperspective " : "";
         }
         if(e.componentType != 3) mode = "nointerpolation ";
-        h += Format("  %s%s in%zu : %s;\n", mode, Type(e, Width(e.mask)).c_str(), k, Semantic(e).c_str());
+        h += Format("  %s%s in%zu : %s;\n", mode, Type(e, 4).c_str(), k, Semantic(e).c_str());
       }
       h += "  bool front : SV_IsFrontFace;\n};\nstruct Out {\n";
       for(uint32_t t : targets) h += Format("  float4 target%u : SV_Target%u;\n", t, t);

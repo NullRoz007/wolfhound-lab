@@ -262,6 +262,7 @@ struct Instruction {
   std::string name;            // as AMD's specification names it
   std::string encoding;
   uint32_t at = 0, words = 0;  // in dwords from the start of the code
+  std::vector<uint32_t> raw;   // its words
   bool hasLiteral = false;
   uint32_t literal = 0;
   struct Field { std::string name; uint64_t value; };

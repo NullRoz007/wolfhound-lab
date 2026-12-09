@@ -97,12 +97,15 @@ void *HleFind(const char *dll, const char *function) {
 #include "Hle.h"
 // ...
 uintptr_t PEMapper::ResolveImport(const char *dllName, const char *functionName, WORD ordinal, bool isOrdinal) {
-  if (void *ours = HleFind(dllName, functionName)) {
+  std::string byOrdinal = "#" + std::to_string(ordinal);
+  if (void *ours = HleFind(dllName, isOrdinal ? byOrdinal.c_str() : functionName)) {
     ownCount++;                                      // add `size_t ownCount = 0;` to PEMapper.h
     return reinterpret_cast<uintptr_t>(ours);
   }
   // ... the host DLL, then the stub, as before
 ```
+
+An import by ordinal has no name, so a table entry claims it as `"#<ordinal>"`: `{"GameInput.dll", "#1", ...}` is ordinal 1 of `GameInput.dll`.
 
 And in `Bind`'s summary: `printf("Imports bound; %zu ours, %zu stubbed.\n", ownCount, stubCount);`
 

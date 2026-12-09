@@ -376,6 +376,10 @@ static HRESULT NewResource(const D3D12_RESOURCE_DESC *desc, const D3D12_HEAP_PRO
     host.Format = HostFormat(desc->Format);
     host.Flags &= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL |
                   D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+    // The console lets a depth buffer be a render target or a UAV too; the
+    // host doesn't, and depth is what it's for.
+    if(host.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+      host.Flags &= ~(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     D3D12_HEAP_PROPERTIES def = {D3D12_HEAP_TYPE_DEFAULT};
     HRESULT hr = HostDevice()->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &host,
                                                        D3D12_RESOURCE_STATE_COMMON, nullptr,
